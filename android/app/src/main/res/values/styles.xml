@@ -1,0 +1,9 @@
+<resources>
+    <style name="ShijingTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">#0C181A</item>
+        <item name="android:colorAccent">#B3F2BC</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
