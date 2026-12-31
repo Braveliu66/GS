@@ -102,7 +102,7 @@ function Invoke-Mapping ([bool]$Repair) {
     return @{ data=$dir; model=$model; stats=$attempt }
 }
 
-function Assert-Model ($Path, $Count) {
+function Get-VerifiedSplatCount ($Path) {
     $file = [IO.File]::OpenRead($Path)
     try {
         $bytes = New-Object byte[] 16384
@@ -111,13 +111,16 @@ function Assert-Model ($Path, $Count) {
         $end = [regex]::Match($header, '(?m)^end_header\r?\n')
         if (!$end.Success) { throw 'Missing PLY header' }
         $header = $header.Substring(0,$end.Index+$end.Length)
-        if ($header -notmatch '^ply\r?\nformat binary_little_endian 1.0' -or
-            $header -notmatch "(?m)^element vertex 0*$Count\r?$") { throw 'Unexpected PLY format or count' }
+        if ($header -notmatch '^ply\r?\nformat binary_little_endian 1\.0' -or
+            $header -notmatch '(?m)^element vertex (\d+)\r?$') { throw 'Unexpected PLY format' }
+        $count = [long]$Matches[1]
+        if ($count -lt 1) { throw 'Empty PLY' }
         $floats = [regex]::Matches($header, '(?m)^property float (\w+)\r?$')
         foreach ($field in 'x','y','z','f_dc_0','f_dc_1','f_dc_2','opacity','scale_0','scale_1','scale_2','rot_0','rot_1','rot_2','rot_3') {
             if ($header -notmatch "(?m)^property float $field\r?$") { throw "Missing PLY property $field" }
         }
         if ($file.Length -ne $header.Length + ([long]$Count * 4 * $floats.Count)) { throw 'Incorrect PLY payload size' }
+        return $count
     } finally { $file.Dispose() }
 }
 
@@ -156,9 +159,13 @@ if ([IO.Directory]::GetFileSystemEntries($Output).Length) { throw 'Use a new or 
 
 try {
     Set-Stage 'prepare'
-    $photos = @(Get-ChildItem -LiteralPath $Images -File | Where-Object Extension -Match '^\.jpe?g$')
+    $files = @(Get-ChildItem -LiteralPath $Images -File -Force)
+    $photos = @($files | Where-Object Extension -Match '^\.jpe?g$')
     $report.total = $photos.Count
     if ($report.total -lt 4) { throw '至少需要 4 张有重叠、不同视角的 JPEG 照片。' }
+    if (@($files | Where-Object Extension -Match '^\.(png|tiff?|webp|heic|avif|bmp|exr|dng)$').Count) {
+        throw '请使用仅含 JPEG 的照片目录，其他格式需先转换。'
+    }
     if (@(Get-ChildItem -LiteralPath $Images -Directory).Count) { throw '请将 JPEG 照片放在同一层目录。' }
     $exe = $env:SHIJING_SPIRULA
     if (!$exe) {
@@ -202,7 +209,9 @@ try {
     if ($run.status -ne 'completed' -or $run.final_step -ne $settings.steps -or $run.num_splats -lt 1) {
         throw 'Training did not complete. See training/run.json'
     }
-    $report.splats = $run.num_splats
+    # The active slot count can exceed the number of splats saved in the checkpoint.
+    $report.training_splats = $run.num_splats
+    $report.splats = Get-VerifiedSplatCount (Join-Path $Output 'training\training.ply')
     $report.steps = $run.final_step
     $report.engine = $run.spirula_version
     $report.backend = $run.backend
@@ -210,7 +219,7 @@ try {
     $ply = Join-Path $Output 'pending.ply'
     $code = Invoke-Spirula 'ply' @('export','training',$ply,'--y-up','1')
     if ($code -ne 0) { throw "PLY export failed ($code). See ply.log" }
-    Assert-Model $ply $report.splats
+    if ((Get-VerifiedSplatCount $ply) -ne $report.splats) { throw 'Export changed the splat count' }
     [IO.File]::Move($ply, (Join-Path $Output 'model.ply'))
     try {
         $transform = [IO.File]::ReadAllText((Join-Path $Output 'training\scene_transform.json')) | ConvertFrom-Json

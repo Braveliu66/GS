@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>拾景 · 三维工作台</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/workbench.css">
+  <script type="module" src="/workbench.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity">
+      <button class="icon bare" id="toggle-library" title="展开或收起作品库" aria-label="切换作品库" aria-controls="library" data-icon="panel" data-size="20"></button>
+      <div class="brand"><img src="/mark.svg" alt="" width="30" height="30">拾景 <span>SHIJING</span></div>
+    </div>
+    <div class="connection" id="connection" role="status">正在连接本地服务</div>
+    <div class="spacer"></div>
+    <button class="icon bare" data-open="guide" data-icon="help" data-size="20" title="拍摄与使用指南" aria-label="拍摄与使用指南"></button>
+    <i class="separator"></i>
+    <button class="bare" id="pair-button" data-icon="phone" aria-label="从手机导入" title="从手机导入"><span>手机导入</span></button>
+    <button class="primary" data-action="new" data-icon="add">新建作品</button>
+  </header>
+  <div class="workspace">
+    <aside id="library" aria-label="作品库">
+      <div class="library-heading">
+        <h2>作品库</h2><span id="count" class="pill">…</span>
+        <div class="spacer"></div>
+        <button id="sort" class="icon bare" data-icon="sort" title="最新创建在前，点击倒序" aria-label="切换创建时间排序"></button>
+      </div>
+      <label class="search" data-icon="search" data-size="16"><input type="search" id="search" autocomplete="off" placeholder="搜索作品" aria-label="搜索作品"></label>
+      <nav id="projects" aria-label="选择作品"></nav>
+      <footer id="engine"></footer>
+    </aside>
+    <button id="dismiss-library" aria-label="收起作品库"></button>
+    <main>
+      <noscript>请开启浏览器的 JavaScript，使用拾景本地工作台。</noscript>
+      <section id="welcome" hidden>
+        <div class="intro">
+          <canvas id="landscape" aria-hidden="true"></canvas>
+          <div class="intake drop-zone">
+            <span class="corners"></span>
+            <div class="intake-text">
+              <div class="focus-mark" data-icon="capture" data-size="57"></div>
+              <h1>让照片拥有空间感</h1>
+              <p>拖入一组照片或手机素材包，在本机重建三维作品。</p>
+              <div class="row">
+                <button class="primary large" data-action="photos" data-icon="upload">选择文件</button>
+                <button class="large" data-action="folder" data-icon="folder">选择文件夹</button>
+              </div>
+              <small>JPEG <b>·</b> PNG <b>·</b> ZIP</small>
+            </div>
+          </div>
+        </div>
+        <div class="intake-footer">
+          <span data-icon="lock" data-size="15">原片与作品保存在本机</span>
+          <button class="bare" data-open="guide">怎么拍效果更好？</button>
+        </div>
+      </section>
+      <section id="studio" hidden>
+        <div id="project-heading"></div>
+        <div class="studio-body">
+          <div class="stage">
+            <div id="stage-controls"></div>
+            <div id="viewport">
+              <div id="model-view" hidden></div>
+              <div id="original-view" hidden></div>
+            </div>
+            <div id="filmstrip"></div>
+          </div>
+          <aside id="inspector" aria-label="重建选项与历史版本"></aside>
+        </div>
+      </section>
+      <section id="unavailable">
+        <span class="spinner"></span><h2>正在读取作品库</h2>
+      </section>
+      <div id="offline" hidden role="alert"><span></span><button data-action="retry">重新连接</button></div>
+    </main>
+  </div>
+  <div id="drag-hint" hidden data-icon="upload" data-size="40">松开以新建作品</div>
+
+  <dialog id="upload" aria-labelledby="upload-title">
+    <form id="import-form">
+      <div class="dialog-header">
+        <h2 id="upload-title">新建作品</h2>
+        <button type="button" class="icon bare" data-close data-icon="close" aria-label="关闭"></button>
+      </div>
+      <div class="dialog-body">
+        <div id="project-fields">
+          <label class="field">作品名称<input id="name" name="name" required maxlength="100" placeholder="给这组照片起个名字" autocomplete="off"></label>
+          <fieldset class="field">
+            <legend>拍摄内容</legend>
+            <div class="choices">
+              <label><input type="radio" name="mode" value="object" checked><span data-icon="object">商品与收藏品</span></label>
+              <label><input type="radio" name="mode" value="space"><span data-icon="space">空间记录</span></label>
+            </div>
+          </fieldset>
+        </div>
+        <p id="append-hint" hidden></p>
+        <div class="drop-zone pick-zone">
+          <div class="row">
+            <button type="button" data-action="photos" data-icon="photo">选照片或 ZIP</button>
+            <button type="button" data-action="folder" data-icon="folder">选文件夹</button>
+            <button type="button" data-action="details" data-icon="capture">加特写</button>
+          </div>
+          <small>可拖入 JPEG、PNG 或拾景 ZIP 包。普通压缩包请先解压。</small>
+        </div>
+        <div id="selected-files"></div>
+        <div id="import-settings"></div>
+        <p class="inline-error" id="import-error" role="alert" hidden></p>
+        <div id="transfer" hidden><label for="transfer-bar"></label><progress id="transfer-bar" max="100"></progress></div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" data-close>取消</button>
+        <button class="primary" type="submit" id="submit-import">导入并重建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="lightbox" aria-label="高清原片">
+    <div class="lightbar">
+      <div id="photo-title"></div>
+      <div class="spacer"></div>
+      <a id="download-image" class="icon bare" download data-icon="download" title="保存原片" aria-label="保存原片"></a>
+      <button class="icon bare" data-close data-icon="close" aria-label="关闭原片"></button>
+    </div>
+    <div id="photo-frame"><img id="photo" draggable="false" alt=""></div>
+    <div class="photo-tools">
+      <button data-step="-1" class="icon bare" data-icon="left" title="上一张" aria-label="上一张"></button>
+      <button data-zoom="out" class="icon bare" data-icon="out" aria-label="缩小"></button>
+      <button data-zoom="fit" id="zoom-text" title="适应窗口">适应窗口</button>
+      <button data-zoom="in" class="icon bare" data-icon="in" aria-label="放大"></button>
+      <button data-zoom="actual" title="查看原始像素">1 : 1</button>
+      <button data-step="1" class="icon bare" data-icon="right" title="下一张" aria-label="下一张"></button>
+    </div>
+  </dialog>
+  <dialog id="guide" class="help" aria-labelledby="guide-title">
+    <div class="dialog-header">
+      <h2 id="guide-title">拍摄与使用指南</h2><button data-close class="icon bare" data-icon="close" aria-label="关闭"></button>
+    </div>
+    <div class="dialog-body">
+      <h3 data-icon="object">商品与收藏品</h3>
+      <p>物体保持不动，绕着它拍一圈。再抬高手机，补上顶部和容易遮挡的地方。尽量使用同一个镜头，避开强反光。</p>
+      <h3 data-icon="space">房间与空间</h3>
+      <p>边走边拍，让相邻照片保留约七成相同画面。经过门口和拐角时多拍几张，把前后两个区域连起来。</p>
+      <h3 data-icon="capture">想看清一个细节</h3>
+      <p>从全景慢慢靠近，沿路拍几张过渡照片。左右挪动拍清细节，导入时用“加特写”选中这些照片。匹配不足的照片仍可在特写栏查看。</p>
+      <h3 data-icon="history">保留和比较作品</h3>
+      <p>引擎就绪且至少有 4 张不同原片时，导入会自动排队处理。补拍后可预览新版本，满意后再设为当前版本。要换一组素材，请新建作品。</p>
+    </div>
+  </dialog>
+  <dialog id="phone-guide" class="help" aria-labelledby="phone-title">
+    <div class="dialog-header">
+      <h2 id="phone-title">从手机导入</h2><button data-close class="icon bare" data-icon="close" aria-label="关闭"></button>
+    </div>
+    <div class="dialog-body">
+      <h3 data-icon="phone">通过 USB 传输</h3>
+      <p>连接手机与电脑。在手机上选择“文件传输”，把同一组拍摄的照片或 ZIP 素材包复制到电脑。</p>
+      <p>选择已复制的文件或照片文件夹，即可创建本地作品。</p>
+    </div>
+    <div class="dialog-actions"><button data-action="folder" data-icon="folder">选择文件夹</button><button class="primary" data-action="photos" data-icon="upload">选择文件</button></div>
+  </dialog>
+  <input type="file" hidden multiple id="photos" accept=".jpg,.jpeg,.png,.zip">
+  <input type="file" hidden multiple id="details" accept=".jpg,.jpeg,.png">
+  <input type="file" hidden multiple id="folder" webkitdirectory>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
