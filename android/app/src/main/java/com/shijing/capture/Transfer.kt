@@ -67,6 +67,8 @@ class RemoteState(json: JSONObject) {
     val error = if (json.isNull("error")) "" else json.optString("error").take(180)
     val model = json.optBoolean("model")
     val ply = json.optBoolean("ply")
+    val cameras = json.optBoolean("cameras")
+    val mode = json.optString("mode", "")
 }
 
 class ApiFailure(val http: Int, message: String) : IOException(message)
@@ -88,7 +90,7 @@ private class PeerTrust(fingerprint: String) : X509TrustManager {
     }
 }
 
-enum class OutputType(val extension: String) { SOG("sog"), PLY("ply") }
+enum class OutputType(val extension: String) { SOG("sog"), PLY("ply"), CAMERAS("json") }
 
 internal class DesktopClient(private val origin: String, pin: String) {
     constructor(code: PairCode) : this(code.url, code.fingerprint)
@@ -135,9 +137,11 @@ internal class DesktopClient(private val origin: String, pin: String) {
 
     fun download(type: OutputType, destination: OutputStream, progress: (Long, Long) -> Unit) {
         destination.buffered().use { output ->
-            request("GET", "/model.${type.extension}") { conn ->
+            val path = if (type == OutputType.CAMERAS) "/cameras.json" else "/model.${type.extension}"
+            val limit = if (type == OutputType.CAMERAS) 16 * MIB else MAX_UPLOAD
+            request("GET", path) { conn ->
                 val expected = conn.contentLengthLong
-                require(expected == -1L || expected in 1..MAX_UPLOAD) { "模型大小无效" }
+                require(expected == -1L || expected in 1..limit) { "模型大小无效" }
                 val expectedHash = conn.getHeaderField("X-SHA256")
                 val digest = sha()
                 var received = 0L
@@ -148,7 +152,7 @@ internal class DesktopClient(private val origin: String, pin: String) {
                         val n = input.read(buf)
                         if (n < 0) break
                         received += n
-                        check(received <= MAX_UPLOAD) { "模型过大，已停止下载" }
+                        check(received <= limit) { "模型过大，已停止下载" }
                         output.write(buf, 0, n)
                         digest.update(buf, 0, n)
                         progress(received, expected)

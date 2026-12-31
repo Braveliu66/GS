@@ -35,6 +35,8 @@ class MainActivity : Activity() {
     private var delivery: Delivery? = null
     private var exchange: Future<*>? = null
     private var pendingModel: OutputType? = null
+    private var player: android.webkit.WebView? = null
+    private var importedModel: File? = null
     private var scanning = false
     private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
@@ -75,6 +77,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        player?.onResume()
         restartCamera?.let { id ->
             restartCamera = null
             if (selected == id) {
@@ -85,6 +88,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         visible = false
+        player?.onPause()
         if (rig != null) {
             restartCamera = selected
             closeCamera()
@@ -95,6 +99,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         epoch++
         closeCamera()
+        closePlayer()
         task?.cancel(true)
         exchange?.cancel(true)
         delivery?.let { session -> network.execute { session.forget() } }
@@ -114,6 +119,7 @@ class MainActivity : Activity() {
     private fun show(id: String?, view: View, previous: () -> Unit): Int {
         epoch++
         closeCamera()
+        closePlayer()
         restartCamera = null
         task?.cancel(true)
         task = null
@@ -185,6 +191,7 @@ class MainActivity : Activity() {
         }
         card(Mode.OBJECT, "拍物件  ›", "物件不动，绕着它拍", MINT)
         card(Mode.SPACE, "记空间  ›", "缓慢侧移，带上转角", AMBER)
+        list.place(button("打开本机 SOG 作品", PANEL2, MINT) { chooseSog() }, top = 12)
         val heading = label("本地项目", 19, PAPER, true)
         list.place(heading, top = 30)
         disk.execute {
@@ -259,6 +266,9 @@ class MainActivity : Activity() {
                     place(button("检查点云") { survey(album) }, 0, WRAP, 1f, start = 10)
                 }
             }, top = 19)
+            if (LocalModel.available(album)) {
+                body.place(button("查看上次下载的作品", PANEL2, MINT) { loadForViewer(album) }, top = 10)
+            }
             if (album.shots.isEmpty()) {
                 body.place(label("尚未保存照片。开始拍摄后，原片会自动保存在这里。", 15, MUTED), top = 24)
                 return@io
@@ -366,6 +376,13 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 15) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data
+            if (uri?.scheme == "content") loadForViewer(null, uri)
+            else toast("请选择本机的 SOG 文件")
+            return
+        }
         if (requestCode == 14) {
             val type = pendingModel ?: return
             pendingModel = null
@@ -639,7 +656,11 @@ class MainActivity : Activity() {
                 if (status.error.isNotEmpty()) append("\n${status.error}")
             }
             actions.removeAllViews()
-            if (status.model) actions.place(button("保存压缩模型 SOG", MINT, INK) { chooseModel(OutputType.SOG) })
+            if (status.model) {
+                actions.place(button("下载并查看", MINT, INK) { loadForViewer(album, session = session, status = status) })
+                actions.place(label("在本项目中保留最近一次下载的作品，可随时离线查看。", 13, MUTED), top = 8)
+                actions.place(button("另存压缩模型 SOG") { chooseModel(OutputType.SOG) }, top = 10)
+            }
             if (status.ply) actions.place(button("保存完整模型 PLY") { chooseModel(OutputType.PLY) }, top = 10)
         }
         fun update(send: Boolean) {
@@ -724,6 +745,105 @@ class MainActivity : Activity() {
                 transfer(session)
                 toast(message)
             }
+        }
+    }
+
+    private fun chooseSog() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            }, 15)
+        } catch (_: android.content.ActivityNotFoundException) {
+            toast("没有找到本机文件选择器")
+        }
+    }
+
+    private fun closePlayer() {
+        player?.let { browser ->
+            player = null
+            (browser.parent as? ViewGroup)?.removeView(browser)
+            browser.destroy()
+        }
+        importedModel?.delete()
+        importedModel = null
+    }
+
+    private fun loadForViewer(album: Album?, uri: Uri? = null,
+                              session: Delivery? = null, status: RemoteState? = null) {
+        val leave = { if (album == null) home() else project(album.id) }
+        val body = content().apply { gravity = Gravity.CENTER }
+        val page = show(album?.id, body, leave)
+        val progress = label(if (session != null) "正在下载作品…" else "读取本机作品…", 17, MINT, true)
+        body.place(progress, WRAP)
+        body.place(button("取消", INK, MUTED, leave), WRAP, top = 18)
+        val worker = if (session == null) preview else network
+        val loading = worker.submit {
+            try {
+                val model = when {
+                    uri != null -> LocalModel.readDocument(cacheDir,
+                        contentResolver.openInputStream(uri) ?: error("无法读取作品"))
+                    session != null -> LocalModel.receive(session, checkNotNull(status)) { done, total ->
+                        ui(page) {
+                            progress.text = if (total > 0) "接收作品  ${100 * done / total}%"
+                                else "接收作品  %.1f MB".format(done / 1048576.0)
+                        }
+                    }
+                    else -> LocalModel.open(checkNotNull(album))
+                }
+                runOnUiThread {
+                    if (isDestroyed || isFinishing || page != epoch) {
+                        if (uri != null) model.source.delete()
+                        return@runOnUiThread
+                    }
+                    progress.text = "作品已就绪"
+                    val choice = AlertDialog.Builder(this)
+                        .setTitle("在本机查看 · %.1f 万个高斯点".format(model.points / 10000.0))
+                        .setMessage("压缩模型的细节可能有偏差，请结合原片核实。查看需要 WebGL 2 和较多内存，大模型可能卡顿或退出。")
+                        .setNegativeButton("返回") { _, _ -> leave() }
+                        .setOnCancelListener { leave() }
+                    fun start(mode: Mode) {
+                        importedModel = null // Transfer file ownership from this prompt to the viewer.
+                        displayModel(model, mode, album, leave)
+                    }
+                    if (album == null) {
+                        importedModel = model.source
+                        choice.setPositiveButton("看物件") { _, _ -> start(Mode.OBJECT) }
+                            .setNeutralButton("逛空间") { _, _ -> start(Mode.SPACE) }
+                    } else {
+                        choice.setPositiveButton("开始查看") { _, _ -> start(album.mode) }
+                    }
+                    choice.show()
+                }
+            } catch (e: Exception) {
+                ui(page) {
+                    leave()
+                    toast(if (session != null) Delivery.explain(e)
+                        else "无法打开作品，请选择完整的 SOG v2 文件（最大 256 MiB）")
+                }
+            }
+        }
+        if (session == null) task = loading else exchange = loading
+    }
+
+    private fun displayModel(model: LocalModel, mode: Mode, album: Album?, leave: () -> Unit) {
+        val body = stack()
+        show(album?.id, body, leave)
+        if (album == null) importedModel = model.source
+        body.place(title(album?.name ?: "本机作品", leave))
+        try {
+            val browser = mobilePlayer(model, mode) { failed ->
+                if (player === failed) {
+                    leave()
+                    toast("无法继续渲染。可关闭其他应用重试，或改用电脑查看。")
+                }
+            }
+            player = browser
+            body.place(browser, FILL, 0, 1f)
+        } catch (_: Exception) {
+            leave()
+            toast("无法启动系统 WebView，请确认已安装并更新。")
         }
     }
 

@@ -18,15 +18,21 @@
 1. 在自己的电脑上开启局域网配对。打开手机项目，点「扫码传电脑」，对准工作台配对码。扫码仅使用相机亮度数据，在本机用 [ZXing](https://github.com/zxing/zxing) 解码。
 2. 核对项目、电脑地址和证书指纹后点「确认并发送本项目」。应用发送此项目所有原片及特写，电脑接收完整 ZIP 并导入。工作台单次上限为 2 GiB、1500 张，手机还需一份 ZIP 的缓存空间。更大项目请先导出，解压后在电脑分批导入。
 3. 连接中断时回到原项目的「电脑传输」，点「继续传输」。重试复用已打包的文件，按电脑确认的偏移量继续。不要在传输过程中修改项目。令牌只在内存中存放。电脑撤销、手机应用进程结束或系统清除缓存后，请重新开启一次配对。
-4. 完成后可刷新工作台处理状态，将已生成的 SOG 或 PLY 保存到手机文件夹。本版提供下载，尚未在手机上加载完整高斯模型。电脑关闭配对即可撤权。
+4. 刷新工作台处理状态。SOG 就绪后点「下载并查看」，手机将压缩模型和该版本可用的机位记录存回项目。下次可直接点「查看上次下载的作品」，无需开启电脑。补拍后，旧作品保留到新作品下载成功。也可将 SOG、PLY 另存到指定文件夹。电脑关闭配对即可撤权。
 
 仅接受采用 HTTPS 的规范私有 IPv4 地址与显式端口。连接禁用代理与重定向，保留平台主机名验证，在专用 TLS 上下文核验叶证书有效期及二维码中完整的 DER 证书 SHA-256 指纹。一台电脑一次会话对应一个项目。分块大小为 2 MiB，分块与整体均发送 SHA-256。只扫描自己打开的工作台配对码，避免将原片发送到未知主机。
 
 当前 APK 的 targetSdk 是 35，按 [Android 官方局域网权限说明](https://developer.android.com/privacy-and-security/local-network-permission)，该目标版本使用 INTERNET 权限。未来目标升级到 37 及以上，扫码直连时需在连接操作中声明并申请 ACCESS_LOCAL_NETWORK，拒绝时仍可使用本地 ZIP。
 
+### 离线看作品
+
+从首页选择「打开本机 SOG 作品」，用系统文件选择器打开打包的 SOG v2，再选择「看物件」或「逛空间」。独立打开的模型只作临时复制，不附加其他项目的机位。PLY 请用电脑打开。预览限制压缩包及所含文件总量各不超过 256 MiB。查看依赖系统 WebView 和 WebGL 2，渲染时内存需求高于文件大小。较大模型可能卡顿或退出，细节请用原片核实。
+
+查看器和 PlayCanvas 许可随 APK 打包，采用 [Android 推荐的本地 HTTPS 来源](https://developer.android.com/develop/ui/views/layout/webapps/load-local-content)。WebView 禁止联网和文件访问，应用只响应当前页面、选中模型与可选机位文件的本地 GET 请求。页面使用文件 SHA-256 区分作品的本地书签和标注，未向页面暴露原片目录、系统文件路径或传输令牌。
+
 ## Windows 构建
 
-要求 JDK 17、Gradle 8.11.1、Android SDK Platform 35 和 Build Tools 35.0.0。使用现有的 `JAVA_HOME`、`ANDROID_HOME` 和 PATH 中的 `gradle.bat`，或传入 `-ToolRoot` 指向含 `jdk17*`、`gradle-8.11.1`、`sdk` 子目录的隔离工具目录。默认检查当前用户的 `.cache\shijing-android`。脚本只在进程内设置变量，结束时还原。
+要求 JDK 17、Gradle 8.11.1、Android SDK Platform 35 和 Build Tools 35.0.0。首次生成查看器还需要 Node.js 和 npm。使用现有的 `JAVA_HOME`、`ANDROID_HOME` 和 PATH 中的 `gradle.bat`，或传入 `-ToolRoot` 指向含 `jdk17*`、`gradle-8.11.1`、`sdk` 子目录的隔离工具目录。默认检查当前用户的 `.cache\shijing-android`。脚本只在进程内设置变量，结束时还原。
 
 ```powershell
 ./android/build.ps1
@@ -34,7 +40,9 @@
 ./android/build.ps1 -Offline -Clean
 ```
 
-脚本运行应用单元测试和桌面几何测试，生成 [调试 APK](../android/app/build/outputs/apk/debug/app-debug.apk)，校验 APK 签名与 ZIP 对齐并输出 SHA-256。此本地路径不会随源码提交。调试签名仅供本机试用，换签之前先导出项目。首次构建需要访问 Google Maven 与 Maven Central，SDK 及依赖不随仓库分发。
+脚本在 `viewer/dist/mobile.html` 缺失或过期时构建查看器，缺少依赖时先运行 `npm ci`。离线模式仅使用本机产物、依赖与缓存。用 Android Studio 或直接用 Gradle 时，先在 `viewer/` 运行 `npm ci` 和 `npm run build`，再构建应用。
+
+脚本运行应用单元测试和桌面几何测试，生成 [调试 APK](../android/app/build/outputs/apk/debug/app-debug.apk)，校验 APK 签名与 ZIP 对齐并输出 SHA-256。此本地路径不会随源码提交。调试签名仅供本机试用，换签之前先导出项目。首次构建需要访问 npm、Google Maven 与 Maven Central，SDK 及依赖不随仓库分发。
 
 ## 可复现的验证
 
@@ -52,13 +60,14 @@ gradle --no-daemon :geometry-test:checkPhotos "--args=D:/samples/images 0.85"
 
 ### 传输验证
 
-使用 `./android/build.ps1 -Offline -Clean -Lint` 在 Windows 上离线重新构建通过。应用逻辑 7 项与独立几何 3 项均通过，涵盖原片导出和篡改检测、补拍、取景质量、缺口判断、配对地址过滤、带填充的相机灰度数据解码及三维退化情况。调试 APK 验签与 16 KiB ZIP 对齐检查通过。此轮 Lint 报告 0 错误、18 警告，涉及语言资源、竖屏、ARM64、绘制分配和专用证书校验等。尚未验证真实设备内存页、相机及系统文件选择器。
+使用 `./android/build.ps1 -Offline -Clean -Lint` 在 Windows 上离线重新构建通过。应用逻辑 10 项与独立几何 3 项均通过，涵盖原片导出和篡改检测、补拍、取景质量、缺口判断、配对地址过滤、带填充的相机灰度数据解码、SOG 容器检查、页面访问限制及三维退化情况。调试 APK 验签与 16 KiB ZIP 对齐检查通过。包内查看器页面与 PlayCanvas 许可分别与构建源文件逐字节一致。此轮 Lint 报告 0 错误、18 警告，涉及语言资源、竖屏、ARM64、绘制分配和专用证书校验等。尚未验证真实设备内存页、相机及系统文件选择器。
 
 本机 JVM 使用与 Android 相同的 `Projects.kt` 和 `Transfer.kt`，通过只监听回环地址的临时 Rust 测试入口联调。测试在内存中提供配对参数，正式扫码仍拒绝回环地址。原料使用公开样本的 33 张普通照片与 1 张特写。
 
 - 错误证书指纹被拒绝，正确指纹配对成功。一次性码重放得到 HTTP 401。
 - 4,576,591 字节 ZIP 在 2,097,152 字节处主动中断后从同一偏移量恢复。重复完成请求返回相同项目 ID。
 - 工作台处理状态到达 `ready`。客户端下载的 SOG 为 8,173,771 字节，PLY 为 86,801,595 字节。测试后分别计算两个下载件和相应工作台原文件的 SHA-256，两组均完全一致。
+- 第二轮加入去背及机位记录。SOG 为 8,006,552 字节，PLY 为 86,801,595 字节，`cameras.json` 为 64,268 字节。三份下载件均与对应工作台文件的 SHA-256 相同。手机端共用的 SOG 解析器读出 350,000 个高斯点的元数据并关联机位文件。
 
 这些结果覆盖桌面 JVM 与 Rust 间的 HTTPS。真实手机扫码、局域网路由、无线断线、权限和落盘流程待实机复测。
 
@@ -67,3 +76,4 @@ gradle --no-daemon :geometry-test:checkPhotos "--args=D:/samples/images 0.85"
 1. 荣耀 GT Pro 上核实普通主摄能否同时输出预览、低分辨率分析流、高清 JPEG，观察拍摄瞬间的帧间隔与发热。
 2. 用纹理丰富的静物、纯旋转、遮挡、暗光分别验证引导和自动选帧。纯旋转或遮挡不应产生新的可信三维点。
 3. 飞行模式退出再打开项目，检查特写、补拍和原片记录。用电脑导入 ZIP，对比原片校验值。
+4. 在同一无线网络扫码上传，等待处理完成，下载并打开作品。关闭配对并切换飞行模式，验证项目复看、系统文件选择器导入 SOG、不同作品的标注隔离及 WebView 的实际流畅度和内存。

@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val mobilePage = rootProject.file("../viewer/dist/mobile.html")
+val playerLicense = rootProject.file("../viewer/dist/PLAYCANVAS-LICENSE.txt")
+val playerAssets = layout.buildDirectory.dir("generated/assets/mobile")
+val bundleMobilePlayer = tasks.register<Sync>("bundleMobilePlayer") {
+    from(mobilePage, playerLicense)
+    into(playerAssets)
+}
+
 android {
     namespace = "com.shijing.capture"
     compileSdk = 35
@@ -17,6 +25,16 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets["main"].assets.srcDir(playerAssets)
+}
+
+tasks.named("preBuild") {
+    dependsOn(bundleMobilePlayer)
+    doFirst {
+        check(mobilePage.isFile && playerLicense.isFile) {
+            "Mobile viewer is missing. Use android/build.ps1 or run npm ci and npm run build inside viewer."
+        }
     }
 }
 

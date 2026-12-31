@@ -24,6 +24,26 @@ try {
     }
     if (-not (Test-Path -LiteralPath "$env:JAVA_HOME\bin\java.exe")) { throw 'Set JAVA_HOME to a JDK 17 installation.' }
     if (-not (Test-Path -LiteralPath "$env:ANDROID_HOME\platforms\android-35\android.jar")) { throw 'Install Android SDK Platform 35 first.' }
+    Push-Location -LiteralPath (Join-Path $PSScriptRoot '..\viewer')
+    try {
+        $page = Get-Item -LiteralPath 'dist\mobile.html' -ErrorAction SilentlyContinue
+        $inputs = @(Get-ChildItem -LiteralPath 'src' -File -Recurse)
+        $inputs += Get-Item -LiteralPath 'build.mjs','package.json','package-lock.json'
+        $latest = $inputs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if (-not $page -or -not (Test-Path -LiteralPath 'dist\PLAYCANVAS-LICENSE.txt') -or
+            $latest.LastWriteTimeUtc -gt $page.LastWriteTimeUtc) {
+            $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+            $flags = @('--no-audit','--no-fund')
+            if ($Offline) { $flags += '--offline' }
+            if (-not (Test-Path 'node_modules\playcanvas\LICENSE') -or
+                -not (Test-Path 'node_modules\esbuild\package.json')) {
+                & $npm ci @flags
+                if ($LASTEXITCODE -ne 0) { throw 'Failed to install viewer dependencies. Offline builds need a warm npm cache.' }
+            }
+            & $npm run build @flags
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to build the offline mobile viewer.' }
+        }
+    } finally { Pop-Location }
     $tools = "$env:ANDROID_HOME\build-tools\35.0.0"
     $tasks = @('--no-daemon')
     if ($Offline) { $tasks += '--offline' }
