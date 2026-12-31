@@ -51,6 +51,13 @@ pub enum Role {
     Normal,
     Detail,
 }
+#[derive(Copy, Clone, Serialize, Deserialize, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MaskMode {
+    #[default]
+    Auto,
+    Off,
+}
 #[derive(Copy, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
@@ -119,6 +126,14 @@ pub struct Version {
     pub warnings: Vec<String>,
     pub unregistered: Vec<String>,
     pub report_url: Option<String>,
+    #[serde(default)]
+    pub mask_mode: MaskMode,
+    #[serde(default)]
+    pub mask_status: Option<String>,
+    #[serde(default)]
+    pub mask_count: usize,
+    #[serde(default)]
+    pub mask_overrides: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -136,6 +151,10 @@ pub struct Project {
     pub images: Vec<Photo>,
     pub versions: Vec<Version>,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub mask_mode: MaskMode,
+    #[serde(default)]
+    pub mask_overrides: Vec<String>,
 }
 impl Project {
     pub fn new(id: String, name: String, mode: Mode) -> Self {
@@ -153,6 +172,8 @@ impl Project {
             images: vec![],
             versions: vec![],
             warnings: vec![],
+            mask_mode: MaskMode::Auto,
+            mask_overrides: vec![],
         }
     }
     pub fn dir(&self, home: &Path) -> PathBuf {
@@ -233,6 +254,10 @@ impl Project {
                 warnings: vec![],
                 unregistered: vec![],
                 report_url: None,
+                mask_mode: self.mask_mode,
+                mask_status: None,
+                mask_count: 0,
+                mask_overrides: self.mask_overrides.clone(),
             },
         );
         self.change(Status::Queued, "等待显卡空闲", None);
@@ -261,6 +286,7 @@ impl Project {
 }
 #[derive(Clone, Serialize, Debug)]
 pub struct Engine {
+    pub masks: bool,
     pub name: String,
     pub available: bool,
     pub reason: Option<String>,

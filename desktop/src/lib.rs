@@ -1,5 +1,6 @@
 mod engine;
 mod import;
+mod masks;
 mod model;
 mod pair;
 use anyhow::{Context, Result, ensure};
@@ -128,8 +129,11 @@ impl Shared {
                 );
                 p.versions.clone_from(&existing.versions);
                 p.active_version.clone_from(&existing.active_version);
+                p.mask_overrides.clone_from(&existing.mask_overrides);
             } else {
+                let mask_mode = p.mask_mode;
                 p = existing.clone();
+                p.mask_mode = mask_mode;
             }
         }
         p.queue(preset, &self.engine, batch.is_some())?;
@@ -220,13 +224,16 @@ async fn append(
 #[derive(Deserialize)]
 struct Settings {
     preset: Preset,
+    mask_mode: Option<MaskMode>,
 }
 async fn rebuild(
     State(app): State<App>,
     Params(id): Params<String>,
     Json(body): Json<Settings>,
 ) -> Api<Json<Project>> {
-    Ok(Json(app.submit(app.project(&id)?, body.preset, None)?))
+    let mut p = app.project(&id)?;
+    p.mask_mode = body.mask_mode.unwrap_or(p.mask_mode);
+    Ok(Json(app.submit(p, body.preset, None)?))
 }
 async fn cancel(State(app): State<App>, Params(id): Params<String>) -> Api<Json<Project>> {
     Ok(Json(app.cancel(&id)?))
@@ -273,6 +280,13 @@ async fn artifact(
         .find(|v| v.id == version)
         .context("版本不存在")?;
     let dir = p.dir(&app.home).join("versions").join(version);
+    if key == "views.json" && v.status.usable() {
+        let file = dir.join("views.json");
+        if !file.is_file() {
+            return Ok(Json(json!([])).into_response());
+        }
+        return stream(file, r).await;
+    }
     if key == "log.txt" {
         let mut text = format!(
             "{} · {}\n{}\n",
@@ -304,6 +318,48 @@ async fn artifact(
         _ => return Ok(StatusCode::NOT_FOUND.into_response()),
     }
     stream(dir.join("out").join(key), r).await
+}
+#[derive(Deserialize, serde::Serialize)]
+struct Pose {
+    center: [f64; 3],
+    distance: f64,
+    yaw: f64,
+    pitch: f64,
+}
+#[derive(Deserialize, serde::Serialize)]
+struct View {
+    title: String,
+    point: Option<[f64; 3]>,
+    pose: Pose,
+}
+async fn save_views(
+    State(app): State<App>,
+    Params((id, version, key)): Three,
+    Json(views): Json<Vec<View>>,
+) -> Api<Response> {
+    let p = app.project(&id)?;
+    if key != "views.json"
+        || !p
+            .versions
+            .iter()
+            .any(|v| v.id == version && v.status.usable())
+    {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    if views.len() > 500
+        || views.iter().any(|v| {
+            v.title.chars().count() > 100 || v.title.trim().is_empty() || v.pose.distance <= 0.0
+        })
+    {
+        return Err(anyhow::anyhow!("标注或书签内容无效，最多保存 500 条").into());
+    }
+    let file = p
+        .dir(&app.home)
+        .join("versions")
+        .join(version)
+        .join("views.json");
+    save_json(&file, &views)?;
+    Ok(Json(json!({"saved":views.len()})).into_response())
 }
 async fn local_only(req: Request, next: Next) -> Response {
     let headers = req.headers();
@@ -349,6 +405,12 @@ fn router(app: App, root: &Path) -> Router {
     Router::new()
         .merge(uploads)
         .route("/api/state", get(state))
+        .route(
+            "/api/projects/{id}/masks/{version}/{file}",
+            get(masks::load)
+                .post(masks::save)
+                .layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/api/pair", get(pair::inspect).post(pair::open))
         .route("/api/pair/close", post(pair::close))
         .route("/api/projects/{id}/rebuild", post(rebuild))
@@ -357,7 +419,7 @@ fn router(app: App, root: &Path) -> Router {
         .route("/api/projects/{id}/photos/{img}/{file}", get(photo))
         .route(
             "/api/projects/{id}/versions/{version}/{file}",
-            get(artifact),
+            get(artifact).post(save_views),
         )
         .nest_service("/viewer", ServeDir::new(root.join("viewer/dist")))
         .fallback_service(ServeDir::new(root.join("web")))

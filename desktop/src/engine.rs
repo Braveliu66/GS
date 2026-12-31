@@ -46,6 +46,11 @@ impl Engine {
             available: reason.is_none(),
             reason,
             sha256,
+            masks: std::env::var_os("SHIJING_U2NETP")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join(".local/spirula/masks/u2netp.onnx"))
+                .is_file()
+                && root.join("engines/masks").is_dir(),
             exe,
             script,
         }
@@ -61,6 +66,9 @@ pub struct Job {
 
 #[derive(Deserialize, Default)]
 struct Report {
+    mask_status: Option<String>,
+    #[serde(default)]
+    mask_count: usize,
     status: String,
     registered: usize,
     total: usize,
@@ -75,6 +83,7 @@ fn stage(token: &str) -> Option<&'static str> {
         "prepare" => "检查拍摄素材",
         "sfm" => "定位拍摄视角",
         "repair" => "重新匹配未对齐照片",
+        "masks" => "正在提取物体",
         "train" => "训练三维高斯",
         "ply" => "导出三维模型",
         "sog" => "压缩浏览版本",
@@ -123,7 +132,8 @@ fn inputs(app: &App, job: &Job, p: &Project, dir: &Path) -> Result<()> {
         &serde_json::json!({
             "schema_version":1,"app":env!("CARGO_PKG_VERSION"),"revision":option_env!("SHIJING_REVISION"),
             "engine_sha256":v.engine_sha256,"engine":v.engine,"adapter_sha256":digest(&app.engine.script)?,
-            "project_id":p.id,"version_id":v.id,"mode":p.mode,"preset":p.preset,"images":p.images
+            "project_id":p.id,"version_id":v.id,"mode":p.mode,"preset":p.preset,"images":p.images,
+            "mask_mode":v.mask_mode,"mask_overrides":v.mask_overrides
         }),
     )?;
     ensure!(
@@ -137,6 +147,17 @@ fn inputs(app: &App, job: &Job, p: &Project, dir: &Path) -> Result<()> {
     for img in &p.images {
         ensure!(!job.cancel.is_cancelled(), "已取消");
         let original = img.dir(&base).join(&img.original);
+        if p.mode == Mode::Object
+            && v.mask_mode == MaskMode::Auto
+            && v.mask_overrides.contains(&img.id)
+        {
+            let folder = dir.join("overrides");
+            fs::create_dir_all(&folder)?;
+            fs::copy(
+                base.join("overrides").join(format!("{}.png", img.id)),
+                folder.join(format!("{}.png", img.file_name)),
+            )?;
+        }
         ensure!(
             digest(&original).is_ok_and(|s| s == img.sha256),
             "原片 {} 缺失或校验失败，请检查原片库",
@@ -196,6 +217,16 @@ async fn run(app: &App, job: &Job, p: Project, dir: &Path) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(File::create(dir.join("errors.log"))?)
         .kill_on_drop(true);
+    command
+        .arg("-MaskMode")
+        .arg(if p.mask_mode == MaskMode::Auto {
+            "auto"
+        } else {
+            "off"
+        });
+    if dir.join("overrides").is_dir() {
+        command.arg("-MaskOverrides").arg(dir.join("overrides"));
+    }
     // Windows PowerShell must load its own modules even when invoked by PowerShell 7.
     command
         .env_remove("PSModulePath")
@@ -247,6 +278,8 @@ fn finish(p: &mut Project, job: &Job, dir: &Path, result: Result<()>) {
         .and_then(|b| serde_json::from_slice::<Report>(&b).ok());
     if let Some(r) = &report {
         v.report_url = Some(format!("{prefix}report.json"));
+        v.mask_count = r.mask_count;
+        v.mask_status.clone_from(&r.mask_status);
         v.registered = Some(r.registered);
         v.warnings.clone_from(&r.warnings);
         v.unregistered.clone_from(&r.unregistered);

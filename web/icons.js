@@ -1,5 +1,9 @@
 // Small, local, stroke-only icons. These paths never contain user data.
 const paths = {
+  brush: 'M10 14 19 3a2 2 0 0 1 3 3L11 16M10 14a4 4 0 0 0-6 3q0 2-2 3 10 3 10-4Z',
+  hand: 'M6.5 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 10-10 9-12 5l-4-6a1.7 1.7 0 0 1 2.5-2l2 2',
+  undo: 'M3 10h11q7 0 7 8M9 4l-6 6 6 6',
+  redo: 'M21 10h-11q-7 0-7 8m12-14 6 6-6 6',
   add: 'M12 5v14M5 12h14',
   close: 'm6 6 12 12M18 6 6 18',
   check: 'm4 12 5 5L20 6',

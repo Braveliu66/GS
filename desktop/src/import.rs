@@ -34,6 +34,7 @@ pub struct Form {
     name: String,
     mode: Mode,
     preset: Option<Preset>,
+    mask_mode: Option<MaskMode>,
 }
 pub fn prepare_mobile(dir: TempDir) -> Result<Prepared> {
     let path = dir.path().join("mobile.zip");
@@ -48,6 +49,7 @@ pub fn prepare_mobile(dir: TempDir) -> Result<Prepared> {
             name: String::new(),
             mode: Mode::default(),
             preset: Some(Preset::Standard),
+            mask_mode: None,
         },
         None,
     )
@@ -95,6 +97,7 @@ pub async fn receive(home: &Path, mut multipart: Multipart) -> Result<Form> {
         name: String::new(),
         mode: Mode::default(),
         preset: None,
+        mask_mode: None,
     };
     while let Some(mut f) = multipart
         .next_field()
@@ -142,7 +145,7 @@ pub async fn receive(home: &Path, mut multipart: Multipart) -> Result<Form> {
                 ensure!(n > 0, "文件为空");
                 form.files.push(Upload { path, name, role });
             }
-            "name" | "mode" | "preset" => {
+            "name" | "mode" | "preset" | "mask_mode" => {
                 let mut bytes = vec![];
                 while let Some(chunk) = f.chunk().await? {
                     ensure!(bytes.len() + chunk.len() <= 1024, "表单字段过长");
@@ -151,6 +154,12 @@ pub async fn receive(home: &Path, mut multipart: Multipart) -> Result<Form> {
                 let text = std::str::from_utf8(&bytes)?;
                 match key.as_str() {
                     "name" => form.name = label(text),
+                    "mask_mode" => {
+                        form.mask_mode = Some(
+                            MaskMode::deserialize(serde_json::Value::from(text))
+                                .context("背景处理模式无效")?,
+                        )
+                    }
                     "mode" => {
                         form.mode = Mode::deserialize(serde_json::Value::from(text))
                             .context("拍摄模式无效")?
@@ -395,6 +404,7 @@ fn encode(img: &DynamicImage, path: &Path, quality: u8) -> Result<()> {
 pub fn prepare(form: Form, project: Option<Project>) -> Result<Prepared> {
     let mode = project.as_ref().map(|p| p.mode);
     let mut p = project.unwrap_or_else(|| Project::new(uid(), form.name, form.mode));
+    p.mask_mode = form.mask_mode.unwrap_or(p.mask_mode);
     let base_count = p.images.len();
     let dir = form.temp.path().join("ready");
     fs::create_dir(&dir)?;

@@ -1,10 +1,11 @@
 import { icon, mountIcons } from './icons.js';
-import { busy, category, changedEngine, html, localPath, minViews, orderProjects, pathPart, presets, previewVersion,
+import { busy, category, changedEngine, html, localPath, maskMode, minViews, orderProjects, pathPart, presets, previewVersion,
   statusText, versionNo } from './project.js';
 import { setupImport } from './import.js';
 import { setupLightbox } from './lightbox.js';
 import { setupLandscape } from './landscape.js';
 import { setupPairing } from './pairing.js';
+import { setupMaskEditor } from './mask-editor.js';
 
 const $ = id => document.getElementById(id);
 const media = matchMedia('(max-width: 920px)');
@@ -54,7 +55,7 @@ function resetView(project) {
   selected = project?.id ?? null;
   Object.assign(view, {
     tab: 'auto', versionId: null, photoId: null, details: false,
-    pro: false, preset: project?.preset || 'standard'
+    pro: false, preset: project?.preset || 'standard', masking: maskMode(project?.mode, project?.mask_mode)
   });
   lastProject = null;
 }
@@ -102,6 +103,7 @@ function render() {
   visible('welcome', !project);
   visible('studio', Boolean(project));
   renderLibrary();
+  editor.refresh();
   const engineHtml = `<div class="row">${icon('chip', 19)}<strong>${html(engine.name || '本地引擎')}</strong></div>
     <div class="engine-info ${engine.available ? 'good' : 'caution'}">${engine.available ? '引擎就绪' : '仅可查看和导入'}</div>
     ${!engine.available && engine.reason ? `<small>${html(engine.reason)}</small>` : ''}`;
@@ -116,7 +118,7 @@ function render() {
     lastProject = null;
     return;
   }
-  const key = JSON.stringify([project, engine, connected, submitting, view.pro, view.preset, view.versionId]);
+  const key = JSON.stringify([project, engine, connected, submitting, view.pro, view.preset, view.versionId, view.masking]);
   if (lastProject === key) return;
   lastProject = key;
   const disabled = busy(project) || submitting || !connected;
@@ -142,6 +144,13 @@ function movePhoto(delta) {
   if (items.length) showPhoto(items[(index + delta + items.length) % items.length].id);
 }
 
+function maskSource(p, item) {
+  if (p.mode !== 'object' || !item) return;
+  const matches = v => v && (!v.image_ids || v.image_ids.includes(item.id));
+  const selected = selectedModel();
+  return matches(selected) ? selected : p.versions.find(matches);
+}
+
 function renderMedia() {
   const p = current();
   const model = selectedModel();
@@ -149,6 +158,7 @@ function renderMedia() {
   const item = selectedPhoto();
   const list = photos();
   const count = p.images.filter(i => i.role === 'detail').length;
+  const editable = maskSource(p, item);
   const viewerLink = model ? '/viewer/?id=' + pathPart(p.id) + '&amp;version=' + pathPart(model.id) : '';
   $('stage-controls').innerHTML = `
     <div class="tabs">
@@ -156,6 +166,9 @@ function renderMedia() {
       <button aria-pressed="${!showModel}" data-action="photos-tab">${icon('photo', 16)}原片</button>
     </div>
     <div class="spacer"></div>
+    ${!showModel && editable ? `<button data-action="mask" class="bare mask-edit" aria-label="修正物品背景"
+       title="修正物品背景" ${submitting || !connected ? 'disabled' : ''}>${icon('brush', 16)}
+       <span>${p.mask_overrides?.includes(item.id) ? '已修正背景' : '修正背景'}</span></button>` : ''}
     ${showModel ? `<span class="mono">${versionNo(p, model)}</span>
       <a class="icon bare" href="${viewerLink}" target="_blank" rel="noopener" title="在新窗口打开模型" aria-label="在新窗口打开模型">${icon('external')}</a>` :
       item ? `<small class="mono">${list.indexOf(item) + 1} / ${list.length}</small>
@@ -233,6 +246,12 @@ function historyRow(p, v) {
   const canPreview = Boolean(localPath(v.model_url));
   const active = v.id === p.active_version;
   const viewed = v.id === model?.id && view.tab !== 'photos';
+  const masking = {
+    off: '保留背景', unavailable: '组件不可用，保留背景',
+    fallback: '已退回完整场景', ready: '掩码已生成', applied: '已应用去背景'
+  };
+  const maskLabel = v.mask_mode === 'off' ? masking.off
+    : Object.hasOwn(masking, v.mask_status) ? masking[v.mask_status] : '自动去背景';
   const duration = v.finished_at && v.created_at && v.finished_at > v.created_at ?
     Math.max(1, Math.round((v.finished_at - v.created_at) / 1000)) + ' 秒' : '';
   return `<article class="version ${viewed ? 'viewing' : ''}" data-version="${html(v.id)}">
@@ -245,6 +264,7 @@ function historyRow(p, v) {
     <small>${formatTime(v.created_at)}${duration ? ' · ' + duration : ''}</small>
     <small>${html(v.engine)}${Number.isInteger(v.registered) ? ' · 已定位 ' + v.registered
       + (v.image_ids?.length ? ' / ' + v.image_ids.length : '') + ' 张' : ''}</small>
+    ${p.mode === 'object' && v.mask_mode ? `<small>${maskLabel}${v.mask_count ? ' · ' + v.mask_count + ' 张掩码' : ''}</small>` : ''}
     ${v.error ? `<details class="failure"><summary>查看失败原因</summary><p>${html(v.error)}</p></details>` : ''}
     ${v.warnings?.length ? `<details class="notes"><summary>处理提示 · ${v.warnings.length}</summary>
       ${v.warnings.map(w => `<p>${html(w)}</p>`).join('')}</details>` : ''}
@@ -298,6 +318,7 @@ function renderInspector(p) {
       ${activeJob ? `<button class="full" data-action="cancel" ${disabled ? 'disabled' : ''}>${icon('stop', 16)}取消任务</button>` :
         `<label class="toggle">专业模式 <input type="checkbox" id="pro" ${view.pro ? 'checked' : ''}></label>
         ${view.pro ? presetOptions(view.preset, 'rebuild-preset') : ''}
+        ${p.mode === 'object' ? maskOptions(view.masking, 'mask-mode', p.mask_overrides?.length) : ''}
         <button class="primary full" data-action="rebuild" ${blocked ? 'disabled' : ''}>${icon('refresh', 17)}
           ${upgrade ? '升级重建' : p.status === 'imported' ? '开始重建' : p.status === 'failed' ? '重试重建' : '一键重建'}</button>`}
       ${modelDownloads(p, model)}
@@ -310,6 +331,15 @@ function renderInspector(p) {
     });
   }
   panel.scrollTop = scroll;
+}
+
+function maskOptions(value, id, count = 0) {
+  const hint = value === 'off' ? '重建时保留背景，已保存的修正会保留。'
+    : data?.engine.masks === false ? '请先安装自动去背景组件。'
+      : count ? `已手动修正 ${count} 张，将在下次重建时使用。` : '重建时尝试分离主体。原片保持不变。';
+  return `<div class="mask-choice"><label class="toggle">去除物品背景
+    <input type="checkbox" id="${id}" ${value === 'auto' ? 'checked' : ''}></label>
+    <small>${hint}</small></div>`;
 }
 
 function presetOptions(value, id) {
@@ -402,7 +432,7 @@ async function mutate(operation, target, values, send) {
     if (i === -1) data.projects.unshift(project);
     else data.projects[i] = project;
     lastResponse = null;
-    if (send) {
+    if (send && operation === 'append') {
       $('search').value = query = '';
       resetView(project);
       selectProject(project.id);
@@ -428,8 +458,14 @@ function action(kind, args = {}) {
 mountIcons();
 setupLandscape($('landscape'));
 const importer = setupImport({ current, mutate, presetOptions, toast,
-  available: () => data?.engine.available, preset: () => view.pro ? view.preset : 'standard' });
+  available: () => data?.engine.available, preset: () => view.pro ? view.preset : 'standard',
+  maskOptions, masking: () => view.masking });
 const lightbox = setupLightbox();
+const editor = setupMaskEditor({
+  current, mutate, toast,
+  usable: () => connected && !submitting && !busy(current()),
+  supported: () => data?.engine.masks !== false
+});
 function openOriginal(id) {
   const images = current()?.images ?? [];
   const item = images.find(image => image.id === id);
@@ -444,7 +480,14 @@ window.addEventListener('message', event => {
 const actions = {
   new: () => importer.start(),
   append: () => importer.start(current()),
-  rebuild: () => action('rebuild', { preset: view.pro ? view.preset : 'standard' }),
+  rebuild: () => action('rebuild', {
+    preset: view.pro ? view.preset : 'standard', mask_mode: maskMode(current().mode, view.masking)
+  }),
+  mask: () => {
+    const p = current(), item = selectedPhoto();
+    const source = maskSource(p, item);
+    if (source) editor.open(p, item, source);
+  },
   cancel: () => action('cancel'),
   retry: refresh,
   'clear-search': () => { $('search').value = query = ''; renderLibrary(); },
@@ -481,6 +524,11 @@ $('inspector').addEventListener('change', e => {
     $('pro')?.focus();
   }
   if (e.target.id === 'rebuild-preset') view.preset = e.target.value;
+  if (e.target.id === 'mask-mode') {
+    view.masking = e.target.checked ? 'auto' : 'off';
+    renderInspector(current());
+    $('mask-mode')?.focus();
+  }
 });
 setupPairing({
   toast,

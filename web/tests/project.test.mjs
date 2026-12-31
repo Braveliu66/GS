@@ -20,6 +20,7 @@ test('selection sends unmodified files with independent roles and append omits p
   assert.equal(body.get('name'), '藏品');
   assert.equal(body.get('mode'), 'object');
   assert.equal(body.get('preset'), 'quality');
+  assert.equal(body.get('mask_mode'), 'auto');
   assert.deepEqual(body.getAll('files').map(f => f.name), ['frame.jpg', '拾景.ZIP']);
   assert.deepEqual(body.getAll('detail_files').map(f => f.name), ['frame.jpg', '近景.PNG']);
   assert.equal(await body.get('files').text(), 'xyz');
@@ -29,6 +30,9 @@ test('selection sends unmodified files with independent roles and append omits p
   const append = files.formData(null, 'space', 'quick');
   assert.equal(append.has('mode') || append.has('name'), false);
   assert.equal(append.get('preset'), 'quick');
+  assert.equal(append.get('mask_mode'), 'off');
+  assert.equal(files.formData(null, 'object', 'standard', 'off').get('mask_mode'), 'off');
+  assert.equal(files.formData(null, 'space', 'quality', 'auto').get('mask_mode'), 'off');
 });
 
 test('import uses the ZIP stem or folder name and avoids guessing the archive photo count', () => {

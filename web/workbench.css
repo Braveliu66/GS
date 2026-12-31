@@ -206,6 +206,13 @@ main { flex: 1; min-width: 0; position: relative; }
 .project-info small b { margin: 0 4px; }
 .studio-body { display: flex; min-height: 0; flex: 1; }
 .stage { min-width: 0; flex: 1; display: flex; flex-direction: column; padding: 15px 20px; padding-top: 9px; }
+.stage { container-type: inline-size; }
+#stage-controls .mask-edit { padding-inline: 5px; font-size: 12px; gap: 4px; }
+@container (max-width: 450px) {
+  #stage-controls .mask-edit span { display: none; }
+  #stage-controls { gap: 5px; }
+  #stage-controls .tabs button { padding-inline: 8px; }
+}
 #stage-controls { height: 45px; margin-bottom: 7px; }
 .tabs { display: flex; gap: 3px; border-radius: 10px; padding: 3px; background: #1c1d20; }
 .tabs button, .filmtitle button {
@@ -258,6 +265,8 @@ main { flex: 1; min-width: 0; position: relative; }
 .task { padding: 21px; border-bottom: 1px solid var(--line); }
 .stage-text { font-size: 13px; color: var(--soft); margin: 10px 0; overflow-wrap: anywhere; }
 .task > .toggle { margin-top: 18px; }
+.mask-choice { margin-block: 13px; }
+.mask-choice small { display: block; margin-top: 7px; }
 .export { display: flex; gap: 8px; margin-top: 10px; }
 .export .secondary { padding-inline: 4px; font-size: 12px; gap: 5px; flex: 1; }
 progress { width: 100%; height: 5px; display: block; border-radius: 8px; margin-block: 13px 17px; accent-color: var(--accent); }
@@ -390,6 +399,39 @@ fieldset.field { margin-top: 15px; }
 .photo-tools .icon { width: 35px; }
 #zoom-text { min-width: 65px; font-variant-numeric: tabular-nums; }
 
+/* Object correction uses a viewport-sized preview. Full pixels are only
+   allocated to encode a saved image. */
+#mask-editor { width: min(1480px, 96vw); height: min(1020px, 92dvh); }
+#mask-editor[open] { display: flex; flex-direction: column; }
+#mask-editor .dialog-header h2 { flex: none; }
+#mask-name { flex: 1; color: var(--dim); font-size: 12px; }
+.mask-layout { display: flex; min-height: 0; flex: 1; }
+#mask-stage { flex: 1; min-width: 0; position: relative; overflow: hidden; background: #0c0d0f; }
+#mask-surface { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+#mask-surface.movable { cursor: grab; }
+#mask-surface.movable:active { cursor: grabbing; }
+#brush-ring {
+  position: absolute; display: block; border-radius: 50%; pointer-events: none;
+  border: 1px solid white; box-shadow: 0 0 0 1px #0008; transform: translate(-50%, -50%);
+}
+.mask-zoom {
+  display: flex; align-items: center; position: absolute; bottom: 15px; left: 50%;
+  transform: translateX(-50%); background: #17181bee; border: 1px solid #55565a99;
+  padding: 3px 5px; border-radius: 12px; box-shadow: 0 4px 12px #1114;
+}
+#mask-fit { width: 72px; font-variant-numeric: tabular-nums; }
+.mask-tools { width: 278px; flex: none; padding: 19px; overflow: auto; border-left: 1px solid var(--line); }
+.mask-tools > * + * { margin-top: 18px; }
+.mask-tools p { font-size: 13px; line-height: 1.7; }
+.mask-tools .row { gap: 6px; }
+.mask-tools button { flex: 1; padding-inline: 4px; font-size: 12px; }
+.mask-tools small { display: block; line-height: 1.7; }
+.mask-tools [aria-pressed=true] { color: var(--accent); border-color: #f6a56870; background: #f6a56810; }
+.mask-tools .field { position: relative; }
+.mask-tools output { position: absolute; right: 0; font-size: 12px; }
+.mask-tools input[type=range] { margin: 2px 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+#mask-reset { padding-inline: 6px; }
+
 @media (min-width: 921px) {
   body.folded #library { display: none; }
 }
@@ -422,6 +464,12 @@ fieldset.field { margin-top: 15px; }
   }
 }
 @media (max-width: 700px) {
+  #mask-editor { height: 100dvh; max-height: none; width: 100%; border: 0; border-radius: 0; }
+  .mask-layout { flex-direction: column; }
+  .mask-tools { width: 100%; padding: 12px 16px; max-height: 35dvh; }
+  .mask-tools > * + * { margin-top: 10px; }
+  #mask-editor .dialog-actions small { display: none; }
+  #mask-editor .dialog-actions button { padding-inline: 8px; }
   .brand { gap: 5px; font-size: 17px; }
   .brand img { width: 25px; height: 25px; }
   .brand span, #pair-button span, .separator, .category-icon, #project-heading button span { display: none; }

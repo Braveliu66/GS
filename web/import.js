@@ -37,7 +37,7 @@ function upload(path, body) {
   });
 }
 
-export function setupImport({ current, mutate, presetOptions, toast, available, preset }) {
+export function setupImport({ current, mutate, presetOptions, toast, available, preset, maskOptions, masking }) {
   const modal = $('upload');
   const form = $('import-form');
   const section = $('selected-files');
@@ -126,9 +126,11 @@ export function setupImport({ current, mutate, presetOptions, toast, available, 
     $('upload-title').textContent = project ? '补拍与加特写' : '新建作品';
     $('import-settings').innerHTML = available()
       ? `<label class="toggle">专业模式 <input id="import-pro" type="checkbox" ${project && preset() !== 'standard' ? 'checked' : ''}></label>
-        <div id="import-presets">${presetOptions(project ? preset() : 'standard', 'import-preset')}</div>`
+        <div id="import-presets">${presetOptions(project ? preset() : 'standard', 'import-preset')}</div>
+        <div id="import-masking">${maskOptions(project ? masking() : 'auto', 'import-mask-mode')}</div>`
       : `<p class="warning">${icon('info', 16)}本机暂时无法重建。可先保存原片，待引擎就绪后再开始。</p>`;
     if ($('import-presets')) $('import-presets').hidden = !$('import-pro').checked;
+    if ($('import-masking')) $('import-masking').hidden = project?.mode === 'space';
     setError('');
     renderSelection();
     if (!modal.open) modal.showModal();
@@ -171,6 +173,11 @@ export function setupImport({ current, mutate, presetOptions, toast, available, 
 
   form.addEventListener('change', e => {
     if (e.target.id === 'import-pro') $('import-presets').hidden = !e.target.checked;
+    if (e.target.id === 'import-mask-mode') {
+      $('import-masking').innerHTML = maskOptions(e.target.checked ? 'auto' : 'off', 'import-mask-mode');
+      $('import-mask-mode').focus();
+    }
+    if (e.target.name === 'mode' && $('import-masking')) $('import-masking').hidden = e.target.value === 'space';
   });
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -179,7 +186,9 @@ export function setupImport({ current, mutate, presetOptions, toast, available, 
     if (!target && !name) return setError('请填写作品名称。');
     if (target && current()?.id !== target) return setError('原作品已变更，请关闭窗口后重试。');
     const settings = $('import-pro')?.checked ? $('import-preset').value : 'standard';
-    const data = selection.formData(target ? null : name, form.elements.mode.value, settings);
+    const mode = target ? current().mode : form.elements.mode.value;
+    const maskChoice = $('import-mask-mode')?.checked === false ? 'off' : 'auto';
+    const data = selection.formData(target ? null : name, mode, settings, maskChoice);
     setError('');
     working = true;
     const controls = [...form.elements].filter(c => !c.disabled);

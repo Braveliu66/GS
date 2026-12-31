@@ -135,6 +135,50 @@
       <button data-step="1" class="icon bare" data-icon="right" title="下一张" aria-label="下一张"></button>
     </div>
   </dialog>
+  <dialog id="mask-editor" aria-labelledby="mask-title">
+    <div class="dialog-header">
+      <h2 id="mask-title">修正物品背景</h2>
+      <span id="mask-name" class="filename"></span>
+      <button type="button" class="icon bare" id="mask-cancel" data-icon="close" aria-label="关闭背景编辑器"></button>
+    </div>
+    <div class="mask-layout">
+      <div id="mask-stage">
+        <canvas id="mask-surface" aria-label="背景编辑画布"></canvas>
+        <span id="brush-ring" hidden></span>
+        <div class="mask-zoom">
+          <button class="icon bare" id="mask-minus" aria-label="缩小" data-icon="out"></button>
+          <button id="mask-fit" class="bare" title="适应窗口">100%</button>
+          <button class="icon bare" id="mask-plus" aria-label="放大" data-icon="in"></button>
+        </div>
+      </div>
+      <aside class="mask-tools">
+        <p id="mask-status" role="status"></p>
+        <div class="row mask-modes" aria-label="画笔模式">
+          <button data-tool="remove" data-icon="brush" data-size="15" aria-pressed="true">去除</button>
+          <button data-tool="keep" data-icon="brush" data-size="15" aria-pressed="false">保留</button>
+          <button data-tool="pan" data-icon="hand" data-size="15" aria-pressed="false">移动</button>
+        </div>
+        <label class="field">笔刷直径
+          <output id="mask-size" for="mask-width"></output>
+          <input type="range" min="1" id="mask-width">
+        </label>
+        <div class="row mask-history">
+          <button id="mask-undo" data-icon="undo" data-size="15" disabled>撤销</button>
+          <button id="mask-redo" data-icon="redo" data-size="15" disabled>重做</button>
+        </div>
+        <label class="toggle">对照原片<input id="mask-original" type="checkbox"></label>
+        <small>红色表示将要去除的区域。滚轮缩放，按住空格拖动画面。</small>
+        <p class="warning" id="mask-warning" hidden></p>
+        <p class="inline-error" id="mask-error" role="alert" hidden></p>
+      </aside>
+    </div>
+    <div class="dialog-actions">
+      <button class="bare" id="mask-reset">移除手动修正</button>
+      <div class="spacer"></div>
+      <small>开启去背景后，重新生成版本生效。</small>
+      <button class="primary" id="mask-save" data-icon="check" disabled>保存修正</button>
+    </div>
+  </dialog>
   <dialog id="guide" class="help" aria-labelledby="guide-title">
     <div class="dialog-header">
       <h2 id="guide-title">拍摄与使用指南</h2><button data-close class="icon bare" data-icon="close" aria-label="关闭"></button>

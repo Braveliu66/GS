@@ -6,6 +6,7 @@ export const statusText = {
 };
 export const busy = item => ['queued', 'running'].includes(item?.status);
 export const category = mode => mode === 'space' ? '空间记录' : '商品与收藏品';
+export const maskMode = (mode, requested) => mode === 'object' && requested !== 'off' ? 'auto' : 'off';
 export const html = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const pathPart = id => encodeURIComponent(id);
@@ -97,13 +98,14 @@ export class Selection {
     if (item && isPhoto(item.file)) item.role = item.role === 'detail' ? 'normal' : 'detail';
   }
 
-  formData(name, mode, preset) {
+  formData(name, mode, preset, masking) {
     const data = new FormData();
     if (name !== null) {
       data.append('name', name);
       data.append('mode', mode);
     }
     data.append('preset', preset);
+    data.append('mask_mode', maskMode(mode, masking));
     for (const { file, role } of this.files) {
       data.append(role === 'detail' ? 'detail_files' : 'files', file, file.name);
     }

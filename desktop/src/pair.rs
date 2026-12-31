@@ -185,6 +185,7 @@ async fn start(app: &App, address: Ipv4Addr, port: u16) -> Result<Arc<Session>> 
         .route("/status", get(status))
         .route("/model.sog", get(sog))
         .route("/model.ply", get(ply))
+        .route("/cameras.json", get(cameras))
         .route_layer(middleware::from_fn_with_state(link.clone(), authorized))
         .route("/pair", post(exchange))
         .layer(DefaultBodyLimit::max(CHUNK))
@@ -349,7 +350,8 @@ impl Link {
     }
     fn report(&self) -> Result<Json<Value>> {
         let (p, v) = self.bound()?;
-        Ok(Json(json!({"id":p.id,"name":p.name,
+        Ok(Json(json!({"id":p.id,"name":p.name,"mode":p.mode,
+            "cameras":v.as_ref().is_some_and(|v|v.cameras_url.is_some()),
             "status":v.as_ref().map_or(Status::Imported,|v|v.status),
             "stage":v.as_ref().map_or("已保存原片",|v|v.stage.as_str()),
             "error":v.as_ref().and_then(|v|v.error.as_ref()),
@@ -453,6 +455,9 @@ async fn sog(State(link): State<Link>, req: Request) -> Api<Response> {
 }
 async fn ply(State(link): State<Link>, req: Request) -> Api<Response> {
     model(link, "model.ply", req).await
+}
+async fn cameras(State(link): State<Link>, req: Request) -> Api<Response> {
+    model(link, "cameras.json", req).await
 }
 
 /// Loopback-only runner for Android JVM interop. Place its one-time credential in an ignored
