@@ -1,4 +1,5 @@
 import { Application, Asset, Color, Entity, Picker, Quat, Vec3 } from 'playcanvas';
+import { allowedBlob } from './portable.js';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const quantile = (values, q) => values.sort((a, b) => a - b)[Math.floor((values.length - 1) * q)];
@@ -8,6 +9,7 @@ const vector = (value) => Array.isArray(value) && value.length === 3 &&
 const array = (v) => [v.x, v.y, v.z];
 
 export function localUrl(value) {
+  if (allowedBlob(value)) return value;
   const url = new URL(value, location.origin);
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) {
     throw new Error('作品文件路径无效');
@@ -126,6 +128,7 @@ export class Scene {
     app.root.addChild(this.camera);
     this.resize = new ResizeObserver(() => {
       app.graphicsDevice.resizeCanvas(canvas.clientWidth, canvas.clientHeight);
+      this.fitViewport();
       app.graphicsDevice.updateClientRect();
       app.once('frameend', () => this.onMove?.());
       this.invalidate();
@@ -166,6 +169,7 @@ export class Scene {
     model.addComponent('gsplat', { asset, unified: true });
     this.app.root.addChild(model);
     this.home = initialPose(this.views, asset.resource.aabb, rotation, mode);
+    this.objectMode = mode === 'object';
     this.scale = this.home.distance;
     this.camera.camera.nearClip = this.scale * .002;
     this.camera.camera.farClip = Math.max(this.scale * 100, asset.resource.aabb.halfExtents.length() * 4);
@@ -180,9 +184,17 @@ export class Scene {
     this.app.renderNextFrame = true;
   }
 
+  fitViewport() {
+    if (this.objectMode) {
+      const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+      this.camera.camera.fov = 360 / Math.PI * Math.atan(Math.tan(49 * Math.PI / 360) * clamp(.66 / aspect, 1, 2));
+    }
+  }
+
   reset() {
     this.stop();
     this.pose = { ...this.home, center: this.home.center.clone() };
+    this.fitViewport();
     this.update();
   }
 

@@ -1,4 +1,5 @@
 import { Scene, localUrl, vector } from './scene.js';
+import { embedded, mobile, singleWork, portable } from './portable.js';
 
 const $ = (selector) => document.querySelector(selector);
 const icons = {
@@ -27,6 +28,7 @@ for (const element of document.querySelectorAll('[data-icon]')) {
 const canvas = $('#scene'), panel = $('#panel'), main = $('main');
 let scene, project, version, key, details, pins = [], entries = [], toastTimer;
 let draft = null;
+let raw, viewsUrl, saveQueue = Promise.resolve();
 const label = (node, text) => node.textContent = text;
 const pressed = (node, active) => node.setAttribute('aria-pressed', String(active));
 function toast(text) {
@@ -123,10 +125,18 @@ function focusEntry(item) {
   setPanel(null);
 }
 function storeEntries() {
+  const body = JSON.stringify(entries);
   try {
-    localStorage.setItem(key, JSON.stringify(entries));
-    toast('已保存在此浏览器');
+    localStorage.setItem(key, body);
+    if (!viewsUrl) toast('已保存在此浏览器');
   } catch { toast('浏览器存储不可用，本次记录仅在当前页面保留'); }
+  if (viewsUrl) saveQueue = saveQueue.then(async () => {
+    const response = await fetch(localUrl(viewsUrl), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shijing': '1' }, body, keepalive: body.length < 16000
+    });
+    if (!response.ok) throw new Error();
+    toast('已保存到作品');
+  }).catch(() => toast('未能同步到作品，请检查工作台连接'));
   makePins();
 }
 function editEntry(point) {
@@ -174,7 +184,7 @@ function placePins() {
 function download(blob, extension) {
   if (!blob?.size) { toast('没有可保存的画面'); return; }
   const link = document.createElement('a');
-  link.download = project.name + '-' + version.id + '.' + extension;
+  link.download = project.name + '.' + extension;
   link.href = URL.createObjectURL(blob);
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
@@ -194,7 +204,10 @@ function startSpecialMode() {
   $('#markers').hidden = true;
   $('#cancel').hidden = false;
 }
-function record() {
+function record(route = false) {
+  const stops = entries.filter(e => !e.point).map(e => e.pose).reverse();
+  if (route && stops.length < 2) { toast('请先依次保存两个或以上视角'); return; }
+  if (route && stops.length > 60) { toast('导览最多使用 60 个书签'); return; }
   if (!window.MediaRecorder || !canvas.captureStream) { toast('浏览器不支持录制画面'); return; }
   const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
   if (!mimeType) { toast('当前浏览器不能编码 WebM'); return; }
@@ -224,9 +237,20 @@ function record() {
   recorder.onerror = () => { finish(true); toast('录制失败，请检查浏览器的编码支持'); };
   $('#cancel').onclick = () => finish(true);
   scene.film = () => {
-    const t = Math.min(1, (performance.now() - start) / 8000);
+    const t = Math.min(1, (performance.now() - start) / (route ? (stops.length - 1) * 3500 : 10000));
     label($('#cancel'), '正在录制 ' + Math.round(100 * t) + '% · 取消');
-    scene.pose.yaw = initial.yaw + 2 * Math.PI * t;
+    if (route) {
+      const pos = t * (stops.length - 1);
+      const n = Math.min(Math.floor(pos), stops.length - 2);
+      const a = stops[n], b = stops[n + 1];
+      const x = pos - n, u = x*x*(3 - 2*x);
+      const mix = (from, to) => from + (to - from) * u;
+      const yawDelta = b.yaw - a.yaw;
+      scene.pose.yaw = a.yaw + u * Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
+      scene.pose.pitch = mix(a.pitch, b.pitch);
+      scene.pose.distance = mix(a.distance, b.distance);
+      scene.pose.center.set(...a.center.map((v, i) => mix(v, b.center[i])));
+    } else scene.pose.yaw = initial.yaw + 2 * Math.PI * t;
     scene.update();
     if (t >= 1) finish(false);
   };
@@ -308,7 +332,31 @@ function installUI() {
     scene.app.once('frameend', () => canvas.toBlob((blob) => download(blob, 'png'), 'image/png'));
     scene.invalidate();
   };
-  $('#clip').onclick = record;
+  $('#clip').onclick = () => record();
+  $('#tour').onclick = () => record(true);
+  $('#standalone').hidden = $('#privacy').hidden = Boolean(embedded || mobile);
+  if (mobile) $('#export').hidden = true;
+  if (!embedded && !mobile) {
+    function option(name) {
+      const line = document.createElement('label'), check = document.createElement('input');
+      check.type = 'checkbox';
+      line.append(check, document.createTextNode(name));
+      $('#include').append(line);
+      return check;
+    }
+    const includeViews = option('附带书签与标注');
+    const selected = details.map(({image}) => ({image, check: option('附带特写 · ' + image.name)}));
+    $('#standalone').onclick = async function () {
+      this.disabled = true;
+      try {
+        const blob = await portable({project, version, raw, format:scene.format,
+          entries: includeViews.checked ? entries : [], checkedUrl: localUrl,
+          images: selected.filter(f => f.check.checked).map(f => f.image)});
+        download(blob, 'html');
+      } catch (e) { toast(e.message); }
+      finally { this.disabled = false; }
+    };
+  }
   const colors = document.querySelectorAll('[data-color]');
   for (const node of colors) {
     node.style.backgroundColor = node.dataset.color;
@@ -331,20 +379,29 @@ function installUI() {
 
 async function start() {
   const params = new URLSearchParams(location.search);
-  const state = await json('/api/state');
-  project = state.projects.find((p) => p.id === params.get('id'));
-  version = project?.versions.find((v) => v.id === params.get('version'));
+  if (embedded || mobile) {
+    ({ project, version } = singleWork(params));
+  } else {
+    const state = await json('/api/state');
+    project = state.projects.find((p) => p.id === params.get('id'));
+    version = project?.versions.find((v) => v.id === params.get('version'));
+  }
   if (!project || !version) throw new Error('无法找到这个作品版本');
   if (!version.model_url && !version.sog_url) throw new Error('这个版本还没有可用的模型');
   document.title = project.name + ' · 拾景';
-  key = 'shijing.views.v1:' + project.id + ':' + version.id;
+  key = 'shijing.views.v1:' + project.id + ':' + version.id + (mobile ? (params.get('work') || '') : '');
+  if (!embedded && !mobile) viewsUrl = '/api/projects/' + project.id + '/versions/' + version.id + '/views.json';
+  entries = embedded?.entries || [];
   try {
-    const local = JSON.parse(localStorage.getItem(key) || '[]');
+    const local = JSON.parse(localStorage.getItem(key) || 'null');
     if (Array.isArray(local)) entries = local.filter((e) => e && typeof e.title === 'string' && e.pose);
   } catch { /* The viewer remains usable when storage is disabled. */ }
+  if (viewsUrl) {
+    try { entries = await json(viewsUrl); } catch { /* Preserve the browser copy for older servers. */ }
+  }
   try { scene = new Scene(canvas); }
   catch (err) { console.error(err); throw new Error('无法初始化 WebGL 2，请检查浏览器硬件加速设置'); }
-  let raw;
+  raw = embedded?.raw;
   if (version.cameras_url) {
     try { raw = await json(version.cameras_url); }
     catch { toast('相机数据不可用，仍可浏览模型'); }
