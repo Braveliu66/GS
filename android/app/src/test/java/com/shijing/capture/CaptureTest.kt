@@ -69,6 +69,23 @@ class CaptureTest {
         assertEquals("space", next.manifest().getString("mode"))
     }
 
+    @Test fun missingLeftRearNeedsConsistentViewsAndAClearGap() {
+        fun orbit(degrees: Int): Sight {
+            val angle = Math.toRadians(degrees.toDouble())
+            val camera = Vec3(kotlin.math.sin(angle), 0.0, -kotlin.math.cos(angle))
+            return Sight(degrees / 15 + 1, camera, camera * -1.0)
+        }
+        val ring = (0 until 360 step 15).map(::orbit)
+        val complete = Survey(emptyList(), ring, ring.size, 1)
+        assertNull(missingArc(complete))
+        val gap = complete.copy(path = ring.filterNot { it.number in 14..18 }, attempted = 19)
+        assertEquals("左后方", missingArc(gap)?.sector)
+        assertNull(missingArc(gap.copy(parts = 2)))
+        assertNull(missingArc(gap.copy(attempted = 120)))
+        val straight = (1..10).map { Sight(it, Vec3(it.toDouble(),0.0,0.0), Vec3(0.0,0.0,1.0)) }
+        assertNull(missingArc(Survey(emptyList(), straight, 10, 1)))
+    }
+
     @Test fun judgeHandlesPaddedYPlane() {
         val bytes = ByteArray(102 * 64 + 7)
         val buf = ByteBuffer.wrap(bytes).apply { position(7) }

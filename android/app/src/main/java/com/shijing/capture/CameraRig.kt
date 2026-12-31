@@ -33,7 +33,8 @@ class CameraRig(
     private val onReady: (String) -> Unit,
     private val onHint: (Advice) -> Unit,
     private val onPhoto: (ByteArray, Boolean, JSONObject, Long) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onCode: ((String) -> Unit)? = null
 ) : SensorEventListener {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val sensors = context.getSystemService(SensorManager::class.java)
@@ -92,7 +93,7 @@ class CameraRig(
                 .minByOrNull { abs(it.aspect - 4.0 / 3.0) + abs(it.area - 12_000_000) / 40_000_000.0 }
                 ?: sizes.minBy { abs(it.area - 12_000_000) }
             val view = pick(streams.getOutputSizes(SurfaceTexture::class.java), still.aspect, 1440)
-            val yuv = pick(streams.getOutputSizes(ImageFormat.YUV_420_888), still.aspect, 640)
+            val yuv = pick(streams.getOutputSizes(ImageFormat.YUV_420_888), still.aspect, if (onCode == null) 640 else 1024)
             texture.setDefaultBufferSize(view.width, view.height)
             onLayout(if (rotation % 180 == 0) view.aspect.toFloat() else (1 / view.aspect).toFloat())
             preview = Surface(texture)
@@ -155,7 +156,7 @@ class CameraRig(
         val jpeg = photo ?: return
         val feed = if (withAnalysis) analysis?.surface else null
         fun fallback() {
-            if (!withAnalysis) {
+            if (!withAnalysis || onCode != null) {
                 onError("相机不支持此拍摄组合，请退出重试")
                 return
             }
@@ -194,9 +195,13 @@ class CameraRig(
     private fun analyze(reader: ImageReader) {
         reader.acquireLatestImage()?.use { image ->
             val now = SystemClock.elapsedRealtime()
-            if (now - sampleMs < 80) return
+            if (now - sampleMs < (if (onCode != null) 250 else 80)) return
             sampleMs = now
             val p = image.planes[0]
+            if (onCode != null) {
+                readQr(p.buffer, image.width, image.height, p.rowStride, p.pixelStride)?.let(onCode)
+                return
+            }
             val q = Quality.measure(p.buffer, image.width, image.height, p.rowStride, p.pixelStride)
             quality = q
             val hint = judge.inspect(q, speed(), focusing, now)

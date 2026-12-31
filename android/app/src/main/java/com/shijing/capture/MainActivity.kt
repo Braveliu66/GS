@@ -31,6 +31,11 @@ class MainActivity : Activity() {
     private val disk = Executors.newSingleThreadExecutor()
     private val preview = Executors.newSingleThreadExecutor()
     private val thumbnails = Executors.newSingleThreadExecutor()
+    private val network = Executors.newSingleThreadExecutor()
+    private var delivery: Delivery? = null
+    private var exchange: Future<*>? = null
+    private var pendingModel: OutputType? = null
+    private var scanning = false
     private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
@@ -72,7 +77,9 @@ class MainActivity : Activity() {
         visible = true
         restartCamera?.let { id ->
             restartCamera = null
-            if (selected == id) capture(id)
+            if (selected == id) {
+                if (scanning) scan(id) else capture(id)
+            }
         }
     }
 
@@ -89,6 +96,9 @@ class MainActivity : Activity() {
         epoch++
         closeCamera()
         task?.cancel(true)
+        exchange?.cancel(true)
+        delivery?.let { session -> network.execute { session.forget() } }
+        network.shutdown()
         preview.shutdownNow()
         thumbnails.shutdownNow()
         disk.shutdown()
@@ -107,6 +117,9 @@ class MainActivity : Activity() {
         restartCamera = null
         task?.cancel(true)
         task = null
+        exchange?.cancel(true)
+        exchange = null
+        scanning = false
         selected = id
         back = previous
         shell.removeAllViews()
@@ -280,8 +293,14 @@ class MainActivity : Activity() {
                 setOnItemClickListener { _, _, position, _ -> inspect(album, position) }
             }
             body.place(grid, FILL, 0, 1f, top = 14)
-            body.place(button("导出原片 ZIP", PANEL2, MINT) { export(album) }, top = 12)
-            body.place(label("选择本机文件夹保存，再通过 USB 复制到电脑。", 12, MUTED), top = 8)
+            body.place(stack(true).apply {
+                val session = delivery?.takeIf { it.album.id == album.id }
+                place(button(if (session != null) "电脑传输" else "扫码传电脑", PANEL2, MINT) {
+                    if (session == null) scan(album.id) else transfer(session)
+                }, 0, WRAP, 1f)
+                place(button("导出 ZIP", PANEL, PAPER) { export(album) }, 0, WRAP, 1f, start = 10)
+            }, top = 12)
+            body.place(label("局域网传输，或将 ZIP 通过 USB 复制到电脑。", 12, MUTED), top = 8)
         }
     }
 
@@ -347,6 +366,14 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 14) {
+            val type = pendingModel ?: return
+            pendingModel = null
+            val session = delivery ?: return
+            val file = data?.data ?: return
+            if (resultCode == RESULT_OK) download(session, type, file)
+            return
+        }
         if (requestCode != 12) return
         val id = pendingExport ?: return
         pendingExport = null
@@ -395,9 +422,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code != 11) return
+        if (code != 11 && code != 13) return
         val id = selected ?: return
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) capture(id)
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (code == 13) scan(id) else capture(id)
+        }
         else {
             project(id)
             toast("请在系统设置允许相机权限。已有照片仍可查看和导出。")
@@ -515,6 +544,186 @@ class MainActivity : Activity() {
             }
             override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
             override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+        }
+    }
+
+    private fun scan(id: String) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 13)
+            return
+        }
+        val prior = delivery
+        if (prior != null) {
+            AlertDialog.Builder(this).setTitle("结束上一次手机传输？")
+                .setMessage("手机将忘记「${prior.album.name}」的会话与续传信息。原片和电脑上的项目保留。如需撤销授权，请在电脑上关闭配对。")
+                .setNegativeButton("保留", null).setPositiveButton("结束并扫码") { _, _ ->
+                    delivery = null
+                    network.execute { prior.forget() }
+                    scan(id)
+                }.show()
+            return
+        }
+        val body = content()
+        val page = show(id, body) { project(id) }
+        scanning = true
+        body.place(title("连接电脑") { project(id) })
+        body.place(label("打开自己的拾景工作台，扫描电脑显示的局域网配对码。", 16, PAPER), top = 14)
+        val camera = PreviewBox(this)
+        body.place(camera, FILL, 0, 1f, top = 16)
+        val note = label("正在打开相机…", 14, MINT)
+        body.place(note, top = 14)
+        body.place(button("返回项目，用 ZIP 传输") { project(id) }, top = 14)
+        var found = false
+        camera.texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, w: Int, h: Int) {
+                if (page != epoch) return
+                if (!visible) { restartCamera = id; return }
+                val next = CameraRig(this@MainActivity, surface,
+                    onLayout = { ratio -> ui(page) { camera.aspect = ratio } },
+                    onReady = { ui(page) { note.text = "对准二维码，扫码画面不会保存。" } },
+                    onHint = {}, onPhoto = { _,_,_,_ -> },
+                    onError = { reason -> ui(page) { note.text = reason } },
+                    onCode = { text -> ui(page) {
+                        if (found) return@ui
+                        val code = runCatching { PairCode.parse(text) }.getOrNull()
+                        if (code == null) {
+                            note.text = "这不是有效的拾景局域网配对码。"
+                            return@ui
+                        }
+                        found = true
+                        closeCamera()
+                        io(page, { store.open(id) }) { album ->
+                            val session = Delivery(album, code, cacheDir)
+                            delivery = session
+                            transfer(session)
+                        }
+                    } })
+                rig = next
+                next.start()
+            }
+            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                if (page == epoch) closeCamera()
+                return true
+            }
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, w: Int, h: Int) = Unit
+        }
+    }
+
+    private fun transfer(session: Delivery) {
+        val album = session.album
+        val body = content()
+        val page = show(album.id, ScrollView(this).apply { addView(body) }) { project(album.id) }
+        body.place(title("传到电脑") { project(album.id) })
+        body.place(label(album.name, 24, PAPER, true), top = 28)
+        val mb = album.shots.sumOf { it.size } / 1048576.0
+        body.place(label("${album.shots.size} 张原片，含 ${album.details} 张特写   ·   %.1f MB".format(mb), 14, MUTED), top = 8)
+        body.place(stack().apply {
+            setPadding(dp(17), dp(17), dp(17), dp(17))
+            background = shape(PANEL)
+            place(label(session.host, 20, MINT, true))
+            place(label("证书指纹前 12 位   ${session.pin}", 13, MUTED), top = 10)
+        }, top = 20)
+        val state = label("请确认这是你的电脑。继续后将发送上面的项目，并在电脑上开始处理。", 16)
+        val actions = stack()
+        body.place(state, top = 24)
+        body.place(actions, top = 16)
+        body.place(label("仅本次工作台会话有效。网络中断时可继续。关闭应用进程或在电脑上撤销配对后需重新扫码。", 13, MUTED), top = 18)
+        val reset = button("重新扫码", INK, AMBER) { scan(album.id) }
+        body.place(reset, top = 12)
+        var busy = false
+
+        fun display(status: RemoteState) {
+            state.text = buildString {
+                append(status.stage.ifBlank { status.status })
+                if (status.error.isNotEmpty()) append("\n${status.error}")
+            }
+            actions.removeAllViews()
+            if (status.model) actions.place(button("保存压缩模型 SOG", MINT, INK) { chooseModel(OutputType.SOG) })
+            if (status.ply) actions.place(button("保存完整模型 PLY") { chooseModel(OutputType.PLY) }, top = 10)
+        }
+        fun update(send: Boolean) {
+            if (busy || page != epoch) return
+            busy = true
+            actions.removeAllViews()
+            reset.isEnabled = false
+            state.text = if (send) "正在连接自己的电脑…" else "读取电脑状态…"
+            exchange = network.submit {
+                try {
+                    val status = if (send) session.send(store) { msg -> ui(page) { state.text = msg } }
+                        else session.refresh()
+                    ui(page) {
+                        reset.isEnabled = true
+                        busy = false
+                        display(status)
+                        actions.place(button("刷新状态") { update(false) }, top = 10)
+                        if (status.status in setOf("queued", "running", "imported")) {
+                            val current = exchange
+                            shell.postDelayed({
+                                if (page == epoch && visible && exchange === current && pendingModel == null) update(false)
+                            }, 4500)
+                        }
+                    }
+                } catch (e: Exception) {
+                    ui(page) {
+                        busy = false
+                        reset.isEnabled = true
+                        state.text = Delivery.explain(e)
+                        actions.place(button(if (send) "重试传输" else "重新查询", MINT, INK) { update(send) })
+                    }
+                }
+            }
+        }
+        if (session.lastState != null) update(false)
+        else {
+            if (session.attempted) state.text = "上一次发送尚未确认完成。继续将使用同一份素材包。"
+            actions.place(button(if (session.attempted) "继续传输" else "确认并发送本项目", MINT, INK) { update(true) })
+            io(page, { store.open(album.id) }) { recent ->
+                if (!busy && session.stale(recent)) {
+                    state.text = "原片或项目名已变更，请重新扫码发送最新项目。"
+                    actions.removeAllViews()
+                }
+            }
+        }
+    }
+
+    private fun chooseModel(type: OutputType) {
+        pendingModel = type
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                this.type = "application/octet-stream"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                putExtra(Intent.EXTRA_TITLE, "拾景-${delivery?.album?.id?.take(8)}.${type.extension}")
+            }, 14)
+        } catch (_: android.content.ActivityNotFoundException) {
+            pendingModel = null
+            toast("没有找到本机文件选择器")
+        }
+    }
+
+    private fun download(session: Delivery, type: OutputType, destination: Uri) {
+        val body = content().apply { gravity = Gravity.CENTER }
+        val page = show(session.album.id, body) { toast("正在保存模型…") }
+        val progress = label("连接电脑…", 17, MINT, true)
+        body.place(progress, WRAP)
+        exchange = network.submit {
+            val message = try {
+                val output = contentResolver.openOutputStream(destination, "wt") ?: error("无法写入目标文件")
+                session.download(type, output) { done, total ->
+                    ui(page) {
+                        progress.text = if (total > 0) "接收模型  ${100 * done / total}%"
+                            else "接收模型  %.1f MB".format(done / 1048576.0)
+                    }
+                }
+                "模型已存到所选位置"
+            } catch (e: Exception) {
+                "下载未完成，请勿使用部分文件。${Delivery.explain(e)}"
+            }
+            ui(page) {
+                transfer(session)
+                toast(message)
+            }
         }
     }
 
