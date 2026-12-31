@@ -1,6 +1,7 @@
 mod engine;
 mod import;
 mod model;
+mod pair;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -40,6 +41,7 @@ struct Shared {
     sender: mpsc::UnboundedSender<Job>,
     _file_lock: File,
     imports: Semaphore,
+    pairing: pair::Controller,
 }
 impl Shared {
     fn open(home: PathBuf, engine: Engine) -> Result<(App, mpsc::UnboundedReceiver<Job>)> {
@@ -87,6 +89,7 @@ impl Shared {
                 sender,
                 _file_lock: lock,
                 imports: Semaphore::new(1),
+                pairing: pair::Controller::default(),
             }),
             rx,
         ))
@@ -346,6 +349,8 @@ fn router(app: App, root: &Path) -> Router {
     Router::new()
         .merge(uploads)
         .route("/api/state", get(state))
+        .route("/api/pair", get(pair::inspect).post(pair::open))
+        .route("/api/pair/close", post(pair::close))
         .route("/api/projects/{id}/rebuild", post(rebuild))
         .route("/api/projects/{id}/activate", post(activate))
         .route("/api/projects/{id}/cancel", post(cancel))

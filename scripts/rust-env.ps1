@@ -12,3 +12,11 @@ $selfContained = Join-Path (& rustc --print sysroot) 'lib\rustlib\x86_64-pc-wind
 if (Test-Path -LiteralPath "$selfContained\dlltool.exe") {
     $env:PATH = "$selfContained;$rustRoot\ucrt64\bin;$env:PATH"
 }
+if (Test-Path -LiteralPath "$rustRoot\ziglang\zig.exe") {
+    $env:PATH = "$rustRoot\ziglang;$env:PATH"
+    $env:CC_x86_64_pc_windows_gnu = "zig cc -target x86_64-windows-gnu"
+    $env:AR_x86_64_pc_windows_gnu = "zig ar"
+    $env:CRATE_CC_NO_DEFAULTS = "1"
+    $env:CFLAGS_x86_64_pc_windows_gnu = "-O2 -ffunction-sections -fdata-sections"
+    $env:ZIG_GLOBAL_CACHE_DIR = [IO.Path]::GetFullPath("$rustRoot\zigcache")
+}

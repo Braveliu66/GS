@@ -155,9 +155,40 @@
       <h2 id="phone-title">从手机导入</h2><button data-close class="icon bare" data-icon="close" aria-label="关闭"></button>
     </div>
     <div class="dialog-body">
+      <section id="receive">
+        <div class="row">
+          <h3 data-icon="capture">局域网接收</h3><div class="spacer"></div>
+          <span id="pair-status" role="status">正在读取状态</span>
+        </div>
+        <div id="pair-setup" hidden>
+          <p>让手机与电脑连接同一可信局域网，选择手机可访问的电脑地址。一次可接收一部手机的一个素材包。</p>
+          <div class="row pair-controls">
+            <select id="pair-address" aria-label="电脑局域网地址"></select>
+            <button id="pair-open" class="primary">开启接收</button>
+          </div>
+        </div>
+        <p id="pair-empty" hidden>未找到可用的私有 IPv4 地址。连接局域网后重试，或通过 USB 导入拾景 ZIP 包。</p>
+        <div id="pair-code" hidden>
+          <img id="qr" alt="拾景手机配对二维码">
+          <div>
+            <p>用手机上的拾景扫描二维码。二维码创建后 5 分钟内有效，请勿转发。</p>
+            <p id="pair-time" class="mono"></p>
+          </div>
+        </div>
+        <div id="pair-transfer" hidden>
+          <p id="pair-message"></p>
+          <progress id="pair-progress" max="100" aria-label="手机素材接收进度"></progress>
+          <small id="pair-bytes"></small>
+        </div>
+        <p id="pair-error" role="alert" class="inline-error" hidden></p>
+        <p id="pair-note" hidden></p>
+        <div class="row pair-controls" id="pair-actions" hidden>
+          <button id="pair-close" hidden>停止接收并解绑</button>
+          <button id="pair-view" class="primary" hidden>打开作品</button>
+        </div>
+      </section>
       <h3 data-icon="phone">通过 USB 传输</h3>
-      <p>连接手机与电脑。在手机上选择“文件传输”，把同一组拍摄的照片或 ZIP 素材包复制到电脑。</p>
-      <p>选择已复制的文件或照片文件夹，即可创建本地作品。</p>
+      <p>在手机上选择「文件传输」，把拾景 ZIP 包或原片复制到电脑，再选择下方的文件或文件夹。</p>
     </div>
     <div class="dialog-actions"><button data-action="folder" data-icon="folder">选择文件夹</button><button class="primary" data-action="photos" data-icon="upload">选择文件</button></div>
   </dialog>

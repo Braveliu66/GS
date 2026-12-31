@@ -35,6 +35,23 @@ pub struct Form {
     mode: Mode,
     preset: Option<Preset>,
 }
+pub fn prepare_mobile(dir: TempDir) -> Result<Prepared> {
+    let path = dir.path().join("mobile.zip");
+    prepare(
+        Form {
+            temp: dir,
+            files: vec![Upload {
+                path,
+                name: "mobile.zip".into(),
+                role: Role::Normal,
+            }],
+            name: String::new(),
+            mode: Mode::default(),
+            preset: Some(Preset::Standard),
+        },
+        None,
+    )
+}
 pub struct Prepared {
     pub project: Project,
     pub preset: Preset,

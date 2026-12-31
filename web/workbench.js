@@ -4,6 +4,7 @@ import { busy, category, changedEngine, html, localPath, minViews, orderProjects
 import { setupImport } from './import.js';
 import { setupLightbox } from './lightbox.js';
 import { setupLandscape } from './landscape.js';
+import { setupPairing } from './pairing.js';
 
 const $ = id => document.getElementById(id);
 const media = matchMedia('(max-width: 920px)');
@@ -481,7 +482,16 @@ $('inspector').addEventListener('change', e => {
   }
   if (e.target.id === 'rebuild-preset') view.preset = e.target.value;
 });
-$('pair-button').addEventListener('click', () => $('phone-guide').showModal());
+setupPairing({
+  toast,
+  async openProject(id) {
+    if (!data?.projects.some(p => p.id === id)) await refresh();
+    if (!data?.projects.some(p => p.id === id)) return false;
+    $('search').value = query = '';
+    selectProject(id);
+    return true;
+  }
+});
 $('search').addEventListener('input', e => {
   query = e.target.value;
   if (data) renderLibrary();

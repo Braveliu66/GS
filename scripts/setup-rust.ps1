@@ -26,6 +26,14 @@ if (!(Test-Path "$dir\cargo\bin\rustup.exe")) {
 if ($Direct -and !(Test-Path "$env:CARGO_HOME\config.toml")) {
     @('[http]','proxy = ""','timeout = 90','multiplexing = false') | Set-Content -Encoding ascii "$env:CARGO_HOME\config.toml"
 }
+# ring requires a C compiler and archiver. Use the Windows Zig package locally, without Python.
+if (!(Test-Path "$dir\ziglang\zig.exe")) {
+    $zigUrl='https://files.pythonhosted.org/packages/9d/53/b15661c6f4442c0e1ec1223c17f7a47e5cc108cb171bbdadbc675479582d/ziglang-0.14.1-py3-none-win_amd64.whl'
+    $zigHash='e4f7e089a44d5ce34181853a90cdb8456e63c6640f5d44b844a117055326c375'
+    Get-CheckedDownload $zigUrl "$dir\zig.whl" $zigHash
+    & tar.exe -xf "$dir\zig.whl" -C $dir 'ziglang/zig.exe' 'ziglang/lib/*' 'ziglang/LICENSE'
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Zig' }
+}
 . "$PSScriptRoot\rust-env.ps1"
 if (!(Test-Path "$selfContained\dlltool.exe")) { throw 'Expected Windows x64 GNU toolchain' }
 # The bundled dlltool calls as.exe by absolute path. Some Rust packages omit it.
