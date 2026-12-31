@@ -15,6 +15,8 @@ namespace Shijing {
         public double? target_error_px;
         internal double[] right;
         internal double nearest;
+        private byte[] foreground;
+        private int side;
 
         internal void Pose(BinaryReader b) {
             double w=b.ReadDouble(), x=b.ReadDouble(), y=b.ReadDouble(), z=b.ReadDouble();
@@ -27,17 +29,41 @@ namespace Shijing {
             for (int i=0;i<3;i++) position[i] = -right[i]*a + up[i]*h - forward[i]*c;
         }
 
-        internal void Consider(double[] p, int views, double error) {
+        private bool Project(double[] p, out double u, out double v) {
+            u=v=0;
             double a=0, h=0, c=0;
             for (int i=0;i<3;i++) {
                 double d = p[i]-position[i];
                 a+=d*right[i]; h-=d*up[i]; c+=d*forward[i];
             }
-            if (c<=0) return;
+            if (c<=0) return false;
             double x=a/c, y=h/c, r2=x*x+y*y;
             double k=1+distortion[0]*r2+distortion[1]*r2*r2;
-            double u=cx+fx*(k*x+2*distortion[2]*x*y+distortion[3]*(r2+2*x*x));
-            double v=cy+fy*(k*y+distortion[2]*(r2+2*y*y)+2*distortion[3]*x*y);
+            u=cx+fx*(k*x+2*distortion[2]*x*y+distortion[3]*(r2+2*x*x));
+            v=cy+fy*(k*y+distortion[2]*(r2+2*y*y)+2*distortion[3]*x*y);
+            return u>=0 && v>=0 && u<width && v<height;
+        }
+
+        public void SetForeground(byte[] data) {
+            side=(int)Math.Sqrt(data.Length);
+            if(side*side!=data.Length || side==0) throw new InvalidDataException("Invalid support map");
+            foreground=data;
+            if(target!=null && Support(target)!=1) {
+                target=null;
+                target_track=0;
+                target_error_px=null;
+            }
+        }
+
+        internal int Support(double[] p) {
+            double u,v;
+            if (!Project(p,out u,out v)) return -1;
+            return foreground[(int)(v*side/height)*side+(int)(u*side/width)];
+        }
+
+        internal void Consider(double[] p, int views, double error) {
+            double u,v;
+            if (!Project(p,out u,out v)) return;
             double dx=u-width*0.5, dy=v-height*0.5, distance2=dx*dx+dy*dy;
             if (distance2<nearest) {
                 nearest=distance2;
@@ -60,6 +86,7 @@ namespace Shijing {
             position=Transform(position, matrix, false);
             forward=Transform(forward, matrix, true);
             up=Transform(up, matrix, true);
+            right=Transform(right, matrix, true);
             if (target!=null) target=Transform(target, matrix, false);
         }
     }
@@ -71,6 +98,53 @@ namespace Shijing {
         public void ToFileFrame(double[] matrix) {
             if (matrix.Length!=16) throw new InvalidDataException("Bad train_from_world");
             foreach(var camera in cameras) camera.ToFileFrame(matrix);
+        }
+
+        // Remove unsupported floaters from an already-verified Spirula PLY.
+        // All kept records (including SH coefficients) are copied byte for byte.
+        public int Trim(string input, string output, int count) {
+            using(var source=new BufferedStream(File.OpenRead(input),65536))
+            using(var dest=new BufferedStream(new FileStream(output,FileMode.CreateNew),65536)) {
+                var bytes=new byte[16384];
+                int n=source.Read(bytes,0,bytes.Length);
+                string header=Encoding.ASCII.GetString(bytes,0,n);
+                int end=header.IndexOf("end_header\n",StringComparison.Ordinal);
+                if(end<0) throw new InvalidDataException("Unsupported PLY header");
+                header=header.Substring(0,end+11);
+                string pattern="element vertex "+count.ToString("D20")+"\n";
+                if(!header.Contains(pattern+"property float x\nproperty float y\nproperty float z\n"))
+                    throw new InvalidDataException("Unsupported PLY vertex layout");
+                int stride=checked((int)((source.Length-header.Length)/count));
+                var row=new byte[stride];
+                var point=new double[3];
+                int kept=0, skip=Math.Max(1,(cameras.Count+95)/96);
+                source.Position=header.Length;
+                dest.Write(bytes,0,header.Length);
+                for(int i=0;i<count;i++) {
+                    int read=0;
+                    while(read<stride) {
+                        int size=source.Read(row,read,stride-read);
+                        if(size==0) throw new EndOfStreamException();
+                        read+=size;
+                    }
+                    for(int k=0;k<3;k++) point[k]=BitConverter.ToSingle(row,4*k);
+                    int seen=0, inside=0;
+                    for(int j=0;j<cameras.Count;j+=skip) {
+                        int support=cameras[j].Support(point);
+                        if(support>=0) { seen++; inside+=support; }
+                    }
+                    // Ignore cameras where the center is out of frame. Allow a
+                    // few noisy masks rather than requiring an exact hull.
+                    if(inside<2 || seen-inside>Math.Max(1,seen/5)) continue;
+                    dest.Write(row,0,stride);
+                    kept++;
+                }
+                if(kept<count*.5 || kept==0) throw new InvalidDataException("Inconsistent silhouettes");
+                header=header.Replace(pattern,"element vertex "+kept.ToString("D20")+"\n");
+                dest.Position=0;
+                dest.Write(Encoding.ASCII.GetBytes(header),0,header.Length);
+                return kept;
+            }
         }
 
         static BinaryReader Open(string path, string file) {

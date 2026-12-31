@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory)][string]$Images,
     [Parameter(Mandatory)][string]$Output,
     [ValidateSet('quick','standard','quality')][string]$Preset = 'standard',
-    [ValidateSet('object','space')][string]$Mode = 'object'
+    [ValidateSet('object','space')][string]$Mode = 'object',
+    [ValidateSet('auto','off')][string]$MaskMode = 'auto',
+    [string]$MaskOverrides
 )
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -17,6 +19,8 @@ $report = [ordered]@{
     status='running'; stage='prepare'; preset=$Preset; mode=$Mode; error=$null
     registered=0; total=0; components=0; points=0; splats=0; warnings=@(); unregistered=@()
     attempts=@(); timings=[ordered]@{}; elapsed_seconds=0
+    mask_mode=$MaskMode; mask_status='off'; mask_count=0; mask_override_count=0; mask_pruned=0
+    training_dir='training'
 }
 
 function Save-Report {
@@ -35,10 +39,10 @@ function Set-Stage ($Stage) {
     [Console]::WriteLine("SHIJING_STAGE $Stage")
 }
 
-function Invoke-Spirula ([string]$Stage, [string[]]$Arguments) {
+function Invoke-Spirula ([string]$Stage, [string[]]$Arguments, [string]$LogName = $Stage) {
     Set-Stage $Stage
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $log = Join-Path $Output "$Stage.log"
+    $log = Join-Path $Output "$LogName.log"
     # Paths are normalized, with no embedded quotes or trailing slash. No shell.
     $p = New-Object Diagnostics.Process
     $p.StartInfo.FileName = $exe
@@ -62,7 +66,7 @@ function Invoke-Spirula ([string]$Stage, [string[]]$Arguments) {
     } finally {
         $file.Dispose()
         $p.Dispose()
-        $report.timings[$Stage] = [Math]::Round($timer.Elapsed.TotalSeconds, 3)
+        $report.timings[$LogName] = [Math]::Round($timer.Elapsed.TotalSeconds, 3)
     }
     if ($stderr) { [IO.File]::AppendAllText($log, $stderr, $utf8) }
     return $code
@@ -126,7 +130,8 @@ function Get-VerifiedSplatCount ($Path) {
 
 function Export-Compressed {
     $path = Join-Path $Output 'pending.sog'
-    $code = Invoke-Spirula 'sog' @('export','training',$path,'--y-up','1','--sog-version','2')
+    $source = if ($report.mask_pruned) { 'model.ply' } else { $report.training_dir }
+    $code = Invoke-Spirula 'sog' @('export',$source,$path,'--y-up','1','--sog-version','2')
     if ($code -ne 0) { throw "SOG export failed ($code)" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($path)
@@ -141,6 +146,84 @@ function Export-Compressed {
         }
     } finally { $zip.Dispose() }
     [IO.File]::Move($path, (Join-Path $Output 'model.sog'))
+}
+
+function Remove-UnsupportedSplats ($Source) {
+    $filtered = Join-Path $Output 'foreground.ply'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        foreach ($view in $best.model.cameras) {
+            $mask = Join-Path $maskSet.masks ($view.name + '.png')
+            $view.SetForeground([Shijing.MaskPixels]::SupportMap($mask))
+        }
+        $kept = $best.model.Trim($Source, $filtered, $report.splats)
+        if ((Get-VerifiedSplatCount $filtered) -ne $kept) { throw 'Invalid trimmed PLY' }
+        $report.mask_pruned = $report.splats - $kept
+        $report.splats = $kept
+        return $filtered
+    } catch {
+        [IO.File]::AppendAllText((Join-Path $Output 'masks.log'), $_.Exception.Message, $utf8)
+        $report.warnings += '多视角蒙版检查未通过，已保留蒙版训练模型。'
+        return $Source
+    } finally {
+        $report.timings.trim = [Math]::Round($timer.Elapsed.TotalSeconds, 3)
+    }
+}
+
+function Get-TrainingMasks {
+    if ($Mode -eq 'space') { $report.mask_status = 'space'; return $null }
+    if ($MaskMode -eq 'off') { return $null }
+    Set-Stage 'masks'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        . (Join-Path $PSScriptRoot '..\masks\generate.ps1')
+        $result = New-ObjectMasks -ImageFolder $Images -JobFolder $Output -Names $names -Overrides $MaskOverrides
+        $report.mask_count = $result.count
+        $report.mask_override_count = $result.overrides
+        $report.mask_status = 'ready'
+        return $result
+    } catch {
+        [IO.File]::AppendAllText((Join-Path $Output 'masks.log'), $_.Exception.Message, $utf8)
+        if ($_.Exception -is [IO.FileNotFoundException]) {
+            $report.mask_status = 'unavailable'
+            $report.warnings += '未安装本地去背景模型，保留原环境。'
+        } else {
+            $report.mask_status = 'fallback'
+            $report.warnings += '未能为全部已定位照片生成有效蒙版，保留原环境。请查看 masks.log。'
+        }
+        return $null
+    } finally {
+        $report.timings.masks = [Math]::Round($timer.Elapsed.TotalSeconds, 3)
+    }
+}
+
+function Invoke-Training ($MaskSet) {
+    $name = $report.training_dir
+    $logName = if ($name -eq 'training') { 'train' } else { 'train-full' }
+    $trainArgs = if ($MaskSet) {
+        @('train','centered-object','--image-dir',$MaskSet.images,'--mask-dir',$MaskSet.masks,
+            '--mask-mode','segment','--background-mode','black','--preserve-background','0',
+            '--alpha-loss-weight','1','--alpha-loss-weight-under','0.1','--alpha-loss-warmup','500')
+    } else { @('train','3dgs','--image-dir',$Images,'--mask-mode','off') }
+    $trainArgs += @('--data',$best.data,'--data-format','colmap',
+        '--output-dir-prefix',$Output,'--output-dir-name',$name,'--device','NVIDIA',
+        '--num-iterations',$settings.steps,'--cap-max',$settings.cap,'--max-resolution',$settings.resolution,
+        '--steps-per-save','-1','--cache-downscaled-images','0',
+        '--eval-lpips','0','--disable-viewer','1','--keep-viewer-alive','0','--sampling-seed','319',
+        '--train-batch-size','1','--cache-images','cpu')
+    $code = Invoke-Spirula 'train' $trainArgs $logName
+    if ($code -ne 0) { throw "Spirula train failed ($code). See $logName.log" }
+    $run = [IO.File]::ReadAllText((Join-Path $Output "$name\run.json")) | ConvertFrom-Json
+    if ($run.status -ne 'completed' -or $run.final_step -ne $settings.steps -or $run.num_splats -lt 1) {
+        throw "Training did not complete. See $name/run.json"
+    }
+    # The active slot count can exceed the number of splats saved in the checkpoint.
+    $report.training_splats = $run.num_splats
+    $report.splats = Get-VerifiedSplatCount (Join-Path $Output "$name\$name.ply")
+    $report.steps = $run.final_step
+    $report.engine = $run.spirula_version
+    $report.backend = $run.backend
+    $report.device = $run.device
 }
 
 # Never mix a new job with previous results or write inside the source directory.
@@ -197,36 +280,32 @@ try {
     if ($report.registered -lt $report.total -or $report.components -gt 1) {
         $report.warnings += "主模型定位了 $($report.registered)/$($report.total) 张照片。请在未对齐照片与相邻视角之间补拍。"
     }
-    $trainArgs = @('train','3dgs','--data',$best.data,'--image-dir',$Images,'--data-format','colmap',
-        '--output-dir-prefix',$Output,'--output-dir-name','training','--device','NVIDIA',
-        '--num-iterations',$settings.steps,'--cap-max',$settings.cap,'--max-resolution',$settings.resolution,
-        '--steps-per-save','-1','--cache-downscaled-images','0','--mask-mode','off',
-        '--eval-lpips','0','--disable-viewer','1','--keep-viewer-alive','0','--sampling-seed','319',
-        '--train-batch-size','1','--cache-images','cpu')
-    $code = Invoke-Spirula 'train' $trainArgs
-    if ($code -ne 0) { throw "Spirula train failed ($code). See train.log" }
-    $run = [IO.File]::ReadAllText((Join-Path $Output 'training\run.json')) | ConvertFrom-Json
-    if ($run.status -ne 'completed' -or $run.final_step -ne $settings.steps -or $run.num_splats -lt 1) {
-        throw 'Training did not complete. See training/run.json'
+    $maskSet = Get-TrainingMasks
+    try {
+        Invoke-Training $maskSet
+        if ($maskSet) { $report.mask_status = 'applied' }
+    } catch {
+        if (!$maskSet) { throw }
+        [IO.File]::AppendAllText((Join-Path $Output 'masks.log'), $_.Exception.Message, $utf8)
+        $report.mask_status = 'fallback'
+        $report.warnings += '蒙版训练失败，已重新训练完整场景。请查看 train.log。'
+        $report.training_dir = 'training-full'
+        Invoke-Training $null
     }
-    # The active slot count can exceed the number of splats saved in the checkpoint.
-    $report.training_splats = $run.num_splats
-    $report.splats = Get-VerifiedSplatCount (Join-Path $Output 'training\training.ply')
-    $report.steps = $run.final_step
-    $report.engine = $run.spirula_version
-    $report.backend = $run.backend
-    $report.device = $run.device
     $ply = Join-Path $Output 'pending.ply'
-    $code = Invoke-Spirula 'ply' @('export','training',$ply,'--y-up','1')
+    $code = Invoke-Spirula 'ply' @('export',$report.training_dir,$ply,'--y-up','1')
     if ($code -ne 0) { throw "PLY export failed ($code). See ply.log" }
     if ((Get-VerifiedSplatCount $ply) -ne $report.splats) { throw 'Export changed the splat count' }
-    [IO.File]::Move($ply, (Join-Path $Output 'model.ply'))
+    $publish = $ply
     try {
-        $transform = [IO.File]::ReadAllText((Join-Path $Output 'training\scene_transform.json')) | ConvertFrom-Json
+        $transform = [IO.File]::ReadAllText((Join-Path $Output "$($report.training_dir)\scene_transform.json")) | ConvertFrom-Json
         $best.model.ToFileFrame($transform.train_from_world.matrix_4x4_flat_row_major)
+        if ($report.mask_status -eq 'applied') { $publish = Remove-UnsupportedSplats $ply }
         $views = @{ coordinate_system='supersplat_y_up'; cameras=$best.model.cameras }
         [IO.File]::WriteAllText((Join-Path $Output 'cameras.json'), ($views | ConvertTo-Json -Depth 6), $utf8)
     } catch { $report.warnings += "相机坐标导出失败。$($_.Exception.Message)" }
+    [IO.File]::Move($publish, (Join-Path $Output 'model.ply'))
+    if ($publish -ne $ply) { [IO.File]::Delete($ply) }
     try { Export-Compressed } catch { $report.warnings += "压缩模型导出失败，已保留 PLY。$($_.Exception.Message)" }
     $report.status = 'completed'
     Set-Stage 'done'
