@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>三维预览 · 拾景</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="module" src="./viewer.js"></script>
+</head>
+<body>
+  <canvas id="scene" tabindex="0" aria-label="三维场景。拖动旋转，右键拖动平移，滚轮缩放，R 复位。"></canvas>
+  <div id="markers"></div>
+  <section id="loading" role="status">
+    <p id="message">正在读取作品</p><progress></progress>
+    <button id="reload" hidden>重新载入</button>
+  </section>
+  <main hidden>
+    <span id="metadata"></span>
+    <button id="details" class="floating" data-icon="photo" aria-expanded="false" hidden><span></span></button>
+    <aside id="panel" hidden>
+      <header><h2></h2><button id="close" data-icon="close" aria-label="收起"></button></header>
+      <div id="options" hidden>
+        <button id="walk" data-icon="walk" aria-pressed="false">自由漫游</button>
+        <button id="note" data-icon="note">添加标注</button>
+        <button id="save" data-icon="bookmark">保存当前视角</button>
+        <button id="library" data-icon="list">书签与标注<span id="count"></span></button>
+        <div id="colors" role="group" aria-label="背景颜色">背景 <button aria-label="深色背景" data-color="#0c0d0f"></button><button aria-label="暖灰背景" data-color="#a29b90"></button><button aria-label="白色背景" data-color="#f6f5f2"></button></div>
+        <p>拖动旋转，右键平移，滚轮缩放。双指可缩放和平移。漫游时拖动转向，WASD 移动，Q / E 升降。</p>
+      </div>
+      <div id="exports" hidden>
+        <button id="cover" data-icon="photo">导出封面<span>PNG</span></button>
+        <button id="clip" data-icon="film">环绕短片<span>8 秒</span></button>
+        <p>使用当前画面尺寸，仅导出三维画面。可先全屏以提升分辨率。</p>
+      </div>
+      <div id="list" hidden></div>
+    </aside>
+    <nav aria-label="模型控制">
+      <button id="reset" data-icon="reset" title="复位 (R)" aria-label="复位"><span>复位</span></button>
+      <button id="spin" data-icon="spin" title="自动环绕" aria-label="自动环绕" aria-pressed="false"><span>环绕</span></button>
+      <i></i>
+      <button id="tools" data-icon="controls" title="视角和标注" aria-label="视角和标注" aria-expanded="false"><span>工具</span></button>
+      <button id="export" data-icon="export" title="导出画面" aria-label="导出画面" aria-expanded="false"><span>导出</span></button>
+      <i></i>
+      <button id="fullscreen" data-icon="fullscreen" aria-label="全屏" title="全屏"></button>
+    </nav>
+  </main>
+  <button id="cancel" hidden></button>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="editor">
+    <form method="dialog">
+      <label for="title"></label>
+      <input id="title" maxlength="100" required autocomplete="off">
+      <footer><button type="button" id="discard">取消</button><button type="submit">保存</button></footer>
+    </form>
+  </dialog>
+  <dialog id="photo">
+    <img alt="高清细节">
+    <button aria-label="关闭原片" class="floating" data-icon="close"></button>
+  </dialog>
+</body>
+</html>

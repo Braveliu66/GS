@@ -1,0 +1,14 @@
+{
+  "name": "shijing-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "playcanvas": "2.25.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
